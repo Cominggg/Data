@@ -89,7 +89,6 @@ _DETAIL_FALLBACK = {
     "relates": [],
     "updatedate": None,
     "visit": None,
-    "still_urls": [],
 }
 _DETAIL_WORKERS = 8
 
@@ -108,12 +107,6 @@ def _fetch_detail(kopis_id: str) -> dict:
     db = root.find("db")
     if db is None:
         return _DETAIL_FALLBACK
-    styurls_elem = db.find("styurls")
-    still_urls = (
-        [_to_https_url(el.text) for el in styurls_elem.findall("styurl") if el.text]
-        if styurls_elem is not None
-        else []
-    )
     return {
         "prfcast": _text(db, "prfcast"),
         "poster_url": _to_https_url(_text(db, "poster")),
@@ -121,7 +114,6 @@ def _fetch_detail(kopis_id: str) -> dict:
         "price": _text(db, "pcseguidance"),
         "updatedate": _parse_kopis_date(_text(db, "updatedate")),
         "visit": _text(db, "visit"),
-        "still_urls": still_urls,
     }
 
 
@@ -189,12 +181,6 @@ def collect_by_id(kopis_id: str) -> Optional[dict]:
     db = root.find("db")
     if db is None:
         return None
-    styurls_elem = db.find("styurls")
-    still_urls = (
-        [_to_https_url(el.text) for el in styurls_elem.findall("styurl") if el.text]
-        if styurls_elem is not None
-        else []
-    )
     return {
         "kopis_id": _text(db, "mt20id") or kopis_id,
         "prfnm": _text(db, "prfnm"),
@@ -208,7 +194,6 @@ def collect_by_id(kopis_id: str) -> Optional[dict]:
         "relates": _parse_relates(db.find("relates")),
         "updatedate": _parse_kopis_date(_text(db, "updatedate")),
         "visit": _text(db, "visit"),
-        "still_urls": still_urls,
     }
 
 
@@ -233,7 +218,6 @@ def _fetch_and_merge(concert: dict) -> Optional[dict]:
                         "relates": [],
                         "updatedate": None,
                         "visit": None,
-                        "still_urls": [],
                     }
                 )
             else:

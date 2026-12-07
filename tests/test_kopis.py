@@ -195,8 +195,8 @@ class TestFetchAndMerge:
         assert concert.get("poster_url") is None
         assert concert.get("relates") == []
 
-    def test_fallback_sets_empty_still_urls(self):
-        """3회 연속 실패 시 still_urls가 빈 리스트로 설정되어야 한다."""
+    def test_fallback_does_not_set_still_urls(self):
+        """3회 연속 실패 폴백에도 still_urls 키가 없어야 한다 (상세 이미지 미수집)."""
         concert = {"kopis_id": "PF123456", "prfnm": "공연명"}
 
         with patch(
@@ -205,7 +205,7 @@ class TestFetchAndMerge:
             with patch("collectors.kopis.time.sleep"):
                 _fetch_and_merge(concert)
 
-        assert concert.get("still_urls") == []
+        assert "still_urls" not in concert
 
 
 # ─── TestKopisCollect ─────────────────────────────────────────────────────────
@@ -296,8 +296,8 @@ class TestKopisCollect:
         params = mock_get.call_args[1].get("params") or mock_get.call_args[0][1]
         assert params.get("eddate") == expected
 
-    def test_collect_includes_still_urls(self):
-        """collect() 결과 concert dict에 still_urls가 포함되어야 한다."""
+    def test_collect_ignores_styurls(self):
+        """<styurls>가 있어도 collect() 결과에 still_urls가 없어야 한다 (상세 이미지 미수집)."""
         list_content = _make_list_content(_sample_item())
         detail_content = _make_detail_content(
             "PF123456",
@@ -311,20 +311,7 @@ class TestKopisCollect:
         ):
             result = collect()
 
-        assert result[0]["still_urls"] == ["http://still1.jpg", "http://still2.jpg"]
-
-    def test_collect_still_urls_empty_when_absent(self):
-        """<styurls> 없을 때 still_urls가 빈 리스트여야 한다."""
-        list_content = _make_list_content(_sample_item())
-        detail_content = _make_detail_content("PF123456", visit="Y")
-
-        with patch(
-            "collectors.kopis.requests.get",
-            side_effect=_mock_get_factory(list_content, {"PF123456": detail_content}),
-        ):
-            result = collect()
-
-        assert result[0]["still_urls"] == []
+        assert "still_urls" not in result[0]
 
     def test_stores_booking_links(self):
         """relates가 있을 때 파싱되고 없으면 빈 배열이어야 한다."""
@@ -514,8 +501,8 @@ class TestFetchDetail:
         called_url = mock_get.call_args[0][0]
         assert called_url.endswith("/PF123456")
 
-    def test_returns_still_urls(self):
-        """상세 API 응답의 <styurls>/<styurl>이 still_urls 리스트로 파싱되어야 한다."""
+    def test_ignores_styurls(self):
+        """상세 API 응답에 <styurls>가 있어도 still_urls를 반환하지 않아야 한다."""
         content = _make_detail_content(
             "PF123456",
             visit="Y",
@@ -524,15 +511,7 @@ class TestFetchDetail:
         with patch("collectors.kopis.requests.get", return_value=self._mock_resp(content)):
             result = _fetch_detail("PF123456")
 
-        assert result["still_urls"] == ["http://still1.jpg", "http://still2.jpg"]
-
-    def test_returns_empty_still_urls_when_absent(self):
-        """<styurls> 요소가 없으면 still_urls가 빈 리스트여야 한다."""
-        content = _make_detail_content("PF123456", visit="Y")
-        with patch("collectors.kopis.requests.get", return_value=self._mock_resp(content)):
-            result = _fetch_detail("PF123456")
-
-        assert result["still_urls"] == []
+        assert "still_urls" not in result
 
     def test_propagates_http_error(self):
         """상세 API 4xx/5xx 응답 시 HTTPError를 전파해야 한다."""
@@ -582,21 +561,21 @@ class TestImageUrlHttps:
         )
         return resp
 
-    def test_fetch_detail_converts_poster_and_still_urls(self):
-        """_fetch_detail은 poster_url·still_urls를 https 주소로 반환해야 한다."""
+    def test_fetch_detail_converts_poster_url(self):
+        """_fetch_detail은 poster_url을 https 주소로 반환하고 still_urls는 반환하지 않아야 한다."""
         with patch("collectors.kopis.requests.get", return_value=self._mock_resp()):
             result = _fetch_detail("PF1")
 
         assert result["poster_url"] == "https://kopis.or.kr/upload/pfmPoster/PF_PF1.gif"
-        assert result["still_urls"] == ["https://kopis.or.kr/upload/pfmIntroImage/PF_PF1_1.jpg"]
+        assert "still_urls" not in result
 
-    def test_collect_by_id_converts_poster_and_still_urls(self):
-        """collect_by_id도 poster_url·still_urls를 https 주소로 반환해야 한다."""
+    def test_collect_by_id_converts_poster_url(self):
+        """collect_by_id도 poster_url을 https 주소로 반환하고 still_urls는 반환하지 않아야 한다."""
         with patch("collectors.kopis.requests.get", return_value=self._mock_resp()):
             result = collect_by_id("PF1")
 
         assert result["poster_url"] == "https://kopis.or.kr/upload/pfmPoster/PF_PF1.gif"
-        assert result["still_urls"] == ["https://kopis.or.kr/upload/pfmIntroImage/PF_PF1_1.jpg"]
+        assert "still_urls" not in result
 
 
 # ─── TestParseKopisDate ───────────────────────────────────────────────────────
@@ -844,30 +823,11 @@ class TestSaveConcerts:
         assert len(booking_link_sqls) == 1
         assert "ON CONFLICT" in booking_link_sqls[0]
 
-    def test_concert_image_inserted_for_new_concert(self):
-        """신규 공연 저장 시 still_urls가 concert_image에 position 순으로 INSERT되어야 한다."""
+    def test_concert_image_not_inserted_for_new_concert(self):
+        """신규 공연 저장 시에도 concert_image INSERT가 실행되지 않아야 한다 ."""
         mock_session = MagicMock()
         mock_session.execute.return_value.fetchone.side_effect = [None, (1,)]
         concert = self._make_concert(still_urls=["http://still1.jpg", "http://still2.jpg"])
-        with patch("db.repository.get_session") as mock_get_session:
-            mock_get_session.return_value.__enter__ = MagicMock(return_value=mock_session)
-            mock_get_session.return_value.__exit__ = MagicMock(return_value=False)
-            save_concerts([concert])
-
-        image_inserts = [
-            c for c in mock_session.execute.call_args_list if "concert_image" in str(c.args[0])
-        ]
-        assert len(image_inserts) == 2
-        assert image_inserts[0].args[1]["url"] == "http://still1.jpg"
-        assert image_inserts[0].args[1]["position"] == 0
-        assert image_inserts[1].args[1]["url"] == "http://still2.jpg"
-        assert image_inserts[1].args[1]["position"] == 1
-
-    def test_concert_image_not_inserted_for_existing_concert(self):
-        """기존 공연(RETURNING None)이면 concert_image INSERT가 실행되지 않아야 한다."""
-        mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, None, (5,)]
-        concert = self._make_concert(still_urls=["http://still1.jpg"])
         with patch("db.repository.get_session") as mock_get_session:
             mock_get_session.return_value.__enter__ = MagicMock(return_value=mock_session)
             mock_get_session.return_value.__exit__ = MagicMock(return_value=False)
@@ -910,21 +870,6 @@ class TestSaveConcerts:
             "start_date": "2024-01-01",
             "end_date": "2024-01-31",
         }
-
-    def test_concert_image_not_inserted_when_still_urls_empty(self):
-        """still_urls가 빈 리스트이면 concert_image INSERT가 실행되지 않아야 한다."""
-        mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, (1,)]
-        concert = self._make_concert(still_urls=[])
-        with patch("db.repository.get_session") as mock_get_session:
-            mock_get_session.return_value.__enter__ = MagicMock(return_value=mock_session)
-            mock_get_session.return_value.__exit__ = MagicMock(return_value=False)
-            save_concerts([concert])
-
-        image_inserts = [
-            c for c in mock_session.execute.call_args_list if "concert_image" in str(c.args[0])
-        ]
-        assert len(image_inserts) == 0
 
 
 # ─── TestKopisHttpErrors ──────────────────────────────────────────────────────

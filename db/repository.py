@@ -265,15 +265,6 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
                 ).fetchone()
 
                 if new_row is not None:
-                    concert_id = new_row[0]
-                    for position, url in enumerate(concert.get("still_urls", [])):
-                        session.execute(
-                            text("""
-                                INSERT INTO concert_image (concert_id, url, position)
-                                VALUES (:concert_id, :url, :position)
-                            """),
-                            {"concert_id": concert_id, "url": url, "position": position},
-                        )
                     row = new_row
                 else:
                     row = session.execute(
