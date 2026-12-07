@@ -33,6 +33,7 @@ _EXT_BY_CONTENT_TYPE = {
     "image/webp": "webp",
     "image/gif": "gif",
 }
+_CONTENT_TYPE_ALIASES = {"image/jpg": "image/jpeg"}  # 비표준 표기를 jpeg로 취급
 _MAX_BYTES = 10 * 1024 * 1024
 _TIMEOUT = 30
 _KEY_PREFIX = "concerts/posters/data"
@@ -80,6 +81,7 @@ def download(url: str) -> Tuple[bytes, str]:
         if response.status_code >= 400:
             raise PosterCopyError(f"HTTP {response.status_code}")
         content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        content_type = _CONTENT_TYPE_ALIASES.get(content_type, content_type)
         if content_type not in _EXT_BY_CONTENT_TYPE:
             raise PosterCopyError(f"허용 밖 형식: {content_type or '(없음)'}")
         length = response.headers.get("Content-Length")

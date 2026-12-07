@@ -73,6 +73,12 @@ class TestDownload:
         ):
             assert download("https://x/p")[1] == content_type
 
+    def test_treats_image_jpg_as_jpeg(self):
+        """비표준 image/jpg는 image/jpeg로 취급해야 한다 (확장자 jpg)."""
+        resp = _response(content_type="image/jpg")
+        with patch("collectors.poster.requests.get", return_value=resp):
+            assert download("https://x/p")[1] == "image/jpeg"
+
     @pytest.mark.parametrize("content_type", ["text/html", "image/heic", "", None])
     def test_rejects_other_types(self, content_type):
         with patch(

@@ -57,7 +57,7 @@ Data는 `concert_id`, `artist_id`만 INSERT(`ON CONFLICT (concert_id, artist_id)
 
 - 대상: `poster_url IS NOT NULL AND poster_url <> '' AND poster_url NOT LIKE '{IMAGE_PUBLIC_BASE_URL}/%'` (상태 무관, 숨김 포함), `id` 오름차순
 - 시점: `save_concerts`가 새로 넣은 행(`_new_concert_id`)은 배치·단건 수집 직후 바로 복사, 나머지·실패분은 매일 04:50 `run_poster_migrate`, 기존 공연은 CLI `migrate-posters` 1회
-- 내려받기(`collectors/poster.py`): KOPIS http 주소는 https로 바꿔 요청, 30초·리다이렉트 허용, `image/jpeg|png|webp|gif`·10MB 이하만
+- 내려받기(`collectors/poster.py`): KOPIS http 주소는 https로 바꿔 요청, 리다이렉트 허용, `image/jpeg|png|webp|gif`(`image/jpg`는 jpeg로 취급)·10MB 이하만, 연결부터 끝까지 합계 30초
 - 저장: `concerts/posters/data/{concert_id}/{UUID}.{ext}`, 원본 바이트·`Content-Type` 그대로
 - 갱신: `UPDATE ... WHERE id = :id AND poster_url = :old`, 0건이면 올린 객체 삭제. 실패는 원본 유지·로그만 남기고 다음 날 재시도
 - 속도: 1건씩 순차, 건 사이 0.2초. R2 환경 변수가 없으면 경고만 남기고 건너뜀
