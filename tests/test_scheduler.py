@@ -529,10 +529,10 @@ class TestRunJaRomanizeCollect:
 
 
 class TestBuildScheduler:
-    def test_registers_six_jobs(self):
-        """스케줄러에 6개의 잡이 등록되어야 한다."""
+    def test_registers_seven_jobs(self):
+        """스케줄러에 7개의 잡이 등록되어야 한다."""
         scheduler = _build_scheduler()
-        assert len(scheduler.get_jobs()) == 6
+        assert len(scheduler.get_jobs()) == 7
 
     def test_includes_tuesday_job(self):
         """화요일 릴리즈 갱신 잡이 등록되어야 한다."""
