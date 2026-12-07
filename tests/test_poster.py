@@ -185,15 +185,37 @@ class TestDelete:
 class TestClient:
     def test_builds_r2_endpoint_client_once(self, r2_env, monkeypatch):
         monkeypatch.setattr(poster, "_s3_client", None)
-        with patch("collectors.poster.boto3.client") as mock_client:
+        with patch("collectors.poster.boto3.session.Session") as mock_session_cls:
             poster._client()
             poster._client()
 
+        mock_session_cls.assert_called_once_with()
+        mock_client = mock_session_cls.return_value.client
         mock_client.assert_called_once()
+        assert mock_client.call_args.args == ("s3",)
         assert (
             mock_client.call_args.kwargs["endpoint_url"] == "https://acc.r2.cloudflarestorage.com"
         )
         assert mock_client.call_args.kwargs["region_name"] == "auto"
+
+    def test_concurrent_calls_create_single_client(self, r2_env, monkeypatch):
+        import threading
+        import time
+
+        monkeypatch.setattr(poster, "_s3_client", None)
+
+        def slow_session():
+            time.sleep(0.05)  # 생성 중 다른 스레드가 끼어들 여지를 준다
+            return MagicMock()
+
+        with patch("collectors.poster.boto3.session.Session", side_effect=slow_session) as m:
+            threads = [threading.Thread(target=poster._client) for _ in range(5)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        assert m.call_count == 1
 
 
 class TestImportIndependence:

@@ -6,6 +6,7 @@ R2 환경 변수가 하나라도 없으면 복사를 건너뛴다 — 호출 쪽
 
 import logging
 import os
+import threading
 import time
 import uuid
 from typing import List, Optional, Tuple
@@ -39,6 +40,7 @@ _TIMEOUT = 30
 _KEY_PREFIX = "concerts/posters/data"
 
 _s3_client = None
+_s3_client_lock = threading.Lock()
 
 
 class PosterCopyError(Exception):
@@ -57,16 +59,21 @@ def public_base_url() -> Optional[str]:
 
 
 def _client():
+    """R2 클라이언트를 1회 만든다. 스케줄러·API 스레드가 동시에 불러도 한 번만 생성한다.
+
+    boto3 기본 세션(boto3.client)은 스레드 안전하지 않아 전용 Session에서 만든다.
+    """
     global _s3_client
-    if _s3_client is None:
-        _s3_client = boto3.client(
-            "s3",
-            endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
-            aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
-            aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
-            region_name="auto",
-        )
-    return _s3_client
+    with _s3_client_lock:
+        if _s3_client is None:
+            _s3_client = boto3.session.Session().client(
+                "s3",
+                endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+                aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+                aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+                region_name="auto",
+            )
+        return _s3_client
 
 
 def download(url: str) -> Tuple[bytes, str]:
