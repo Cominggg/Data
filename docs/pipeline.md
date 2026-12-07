@@ -50,3 +50,15 @@ Data는 `concert_id`, `artist_id`만 INSERT(`ON CONFLICT (concert_id, artist_id)
 - setlist.fm 약관(사본 보관 금지)에 따라 트랙은 저장하지 않고 공연↔`setlist_fm_id` 매핑만 저장한다
 - 데이터 미존재 시 빈 상태 유지
 - 같은 `setlist_fm_id` 재매칭 시 `collected_at`(매칭 시각)만 갱신한다
+
+## ⑥ 포스터 R2 이전 (신규 저장 직후 + 매일 04:50 재시도)
+
+> 계약: [Specification pipeline.md "포스터 R2 이전"](https://github.com/Cominggg/Specification/blob/main/spec/data/pipeline.md)
+
+- 대상: `poster_url IS NOT NULL AND poster_url NOT LIKE '{IMAGE_PUBLIC_BASE_URL}/%'` (상태 무관, 숨김 포함), `id` 오름차순
+- 시점: `save_concerts`가 새로 넣은 행(`_new_concert_id`)은 배치·단건 수집 직후 바로 복사, 나머지·실패분은 매일 04:50 `run_poster_migrate`, 기존 공연은 CLI `migrate-posters` 1회
+- 내려받기(`collectors/poster.py`): KOPIS http 주소는 https로 바꿔 요청, 30초·리다이렉트 허용, `image/jpeg|png|webp|gif`·10MB 이하만
+- 저장: `concerts/posters/data/{concert_id}/{UUID}.{ext}`, 원본 바이트·`Content-Type` 그대로
+- 갱신: `UPDATE ... WHERE id = :id AND poster_url = :old`, 0건이면 올린 객체 삭제. 실패는 원본 유지·로그만 남기고 다음 날 재시도
+- 속도: 1건씩 순차, 건 사이 0.2초. R2 환경 변수가 없으면 경고만 남기고 건너뜀
+- 공연 상세 이미지(`styurls`)는 수집하지 않는다 (`concert_image`에 쓰지 않음, 기존 행은 그대로)

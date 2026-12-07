@@ -55,6 +55,7 @@
 | ⑤ 아티스트 이미지 | 매주 목 02:00 | `run_artist_image_update()` |
 | ⑥ 로마자→한글 alias 변환 | 매주 목 03:00 | `run_ja_romanize_collect()` |
 | ⑦ setlist.fm | 매일 06:00 (공연완료 대상) | `run_setlist_collect()` |
+| ⑧ 포스터 R2 이전 | 신규 공연 저장 직후 + 매일 04:50 재시도 | `run_poster_migrate()` |
 
 공연-아티스트 매칭은 ③ 단계 안에서 함께 수행됩니다. 전체 크론 목록은 [`scheduler.py`](scheduler.py)의 `_build_scheduler()`를 참고하세요.
 
@@ -67,6 +68,7 @@
 | setlist.fm | `GET /rest/1.0/search/setlists` | - | `x-api-key`, `Accept: application/json` 헤더 필요 |
 | Spotify Web API | `POST /api/token`, `GET /v1/artists/{id}`, `GET /v1/artists/{id}/albums`, `GET /v1/albums/{id}`, `GET /v1/search` | rolling 30초 윈도우 | Client Credentials Flow, 릴리즈·이미지 수집 |
 | Discord Webhook | `POST {webhook_url}` | 웹훅당 분당 약 30건 | 신규 공연 알림, 미설정 시 생략 |
+| Cloudflare R2 | `PutObject`·`DeleteObject` (S3 호환, boto3) | - | 공연 포스터 복사, R2 환경 변수 미설정 시 생략 |
 
 ## 레포지토리 구조
 
@@ -77,6 +79,7 @@ coming-data/
 │   ├── kopis.py           # KOPIS API 수집
 │   ├── ja_romanize.py     # sort_name 로마자 표기 → 한글 alias 규칙 변환
 │   ├── musicbrainz.py     # MusicBrainz 아티스트·멤버 수집
+│   ├── poster.py          # 공연 포스터 원본 → Cloudflare R2 복사
 │   ├── release.py         # Spotify 릴리즈(앨범·싱글) + 트랙·커버 수집
 │   ├── setlist.py         # setlist.fm 셋리스트 수집
 │   └── spotify_client.py  # Spotify Client Credentials 토큰 발급·공통 요청
@@ -145,7 +148,7 @@ python scheduler.py init
 python scheduler.py
 
 # 단일 잡 즉시 실행
-python scheduler.py run-job --job {concert-status-update|new-concert-collect|release-update|ja-romanize|artist-image|setlist}
+python scheduler.py run-job --job {concert-status-update|new-concert-collect|release-update|ja-romanize|artist-image|setlist|poster-migrate}
 
 # 누락 이미지·릴리즈 재수집 (--skip-releases / --skip-artist-image 사용 가능)
 python scheduler.py recover
@@ -153,6 +156,9 @@ python scheduler.py recover
 # 단건 수집
 python scheduler.py collect-release --artist-id {id}   # 아티스트 1명의 릴리즈
 python scheduler.py collect-setlist                    # 공연완료 공연 셋리스트
+
+# 포스터 R2 백필 (--dry-run: 대상·출처 도메인별 건수만 출력)
+python scheduler.py migrate-posters [--limit N] [--dry-run]
 ```
 
 ## 테스트 & 린트
