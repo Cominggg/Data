@@ -13,10 +13,10 @@ from collectors.kopis import (
     _parse_concert,
     _parse_kopis_date,
     _parse_relates,
-    _to_https_url,
     collect,
     collect_by_id,
 )
+from collectors.kopis_url import to_https_url
 from db.repository import save_concerts
 
 _LIST_URL = "http://kopis.or.kr/openApi/restful/pblprfr"
@@ -533,7 +533,7 @@ class TestToHttpsUrl:
     )
     def test_converts_kopis_http_to_https(self, url):
         """http://(www.)kopis.or.kr/ 주소는 https://kopis.or.kr/로 바뀌어야 한다."""
-        assert _to_https_url(url) == "https://kopis.or.kr/upload/pfmPoster/PF_PF1.gif"
+        assert to_https_url(url) == "https://kopis.or.kr/upload/pfmPoster/PF_PF1.gif"
 
     @pytest.mark.parametrize(
         "url",
@@ -546,7 +546,7 @@ class TestToHttpsUrl:
     )
     def test_leaves_other_values_unchanged(self, url):
         """이미 https이거나 KOPIS가 아닌 주소, 빈 값은 그대로 둬야 한다."""
-        assert _to_https_url(url) == url
+        assert to_https_url(url) == url
 
 
 class TestImageUrlHttps:

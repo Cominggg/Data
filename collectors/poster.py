@@ -13,7 +13,7 @@ import boto3
 import requests
 from dotenv import load_dotenv
 
-from collectors.kopis import _to_https_url
+from collectors.kopis_url import to_https_url
 
 load_dotenv()
 
@@ -73,7 +73,7 @@ def download(url: str) -> Tuple[bytes, str]:
     http://(www.)kopis.or.kr/ 주소는 https://kopis.or.kr/로 바꿔 요청하고 리다이렉트를 따라간다.
     HTTP 오류·허용 밖 Content-Type·10MB 초과는 PosterCopyError.
     """
-    with requests.get(_to_https_url(url), timeout=_TIMEOUT, stream=True) as response:
+    with requests.get(to_https_url(url), timeout=_TIMEOUT, stream=True) as response:
         if response.status_code >= 400:
             raise PosterCopyError(f"HTTP {response.status_code}")
         content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()

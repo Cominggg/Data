@@ -168,3 +168,18 @@ class TestClient:
             mock_client.call_args.kwargs["endpoint_url"] == "https://acc.r2.cloudflarestorage.com"
         )
         assert mock_client.call_args.kwargs["region_name"] == "auto"
+
+
+class TestImportIndependence:
+    def test_imports_without_kopis_module(self, monkeypatch):
+        """poster 모듈은 kopis 모듈(KOPIS_API_KEY 필수)을 import하지 않아야 한다."""
+        import importlib
+        import sys
+
+        monkeypatch.delenv("KOPIS_API_KEY", raising=False)
+        for name in ("collectors.kopis", "collectors.poster"):
+            monkeypatch.delitem(sys.modules, name, raising=False)
+
+        importlib.import_module("collectors.poster")
+
+        assert "collectors.kopis" not in sys.modules
