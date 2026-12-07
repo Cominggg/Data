@@ -5,14 +5,22 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 import requests
+from sqlalchemy.exc import SQLAlchemyError
 
 from collectors.poster import PosterCopyError
-from db.repository import get_concerts_for_poster_migrate, update_concert_poster_url
+from db.repository import (
+    get_concerts_for_poster_migrate,
+    save_concerts,
+    update_concert_poster_url,
+)
 from scheduler import (
     _build_scheduler,
+    _copy_new_posters,
     _migrate_poster,
+    collect_and_save_concert,
     main,
     report_poster_migrate_targets,
+    run_new_concert_collect,
     run_poster_migrate,
 )
 
@@ -270,3 +278,139 @@ class TestPosterMigrateCli:
     def test_run_job_poster_migrate(self):
         mock_run, _ = self._main(["run-job", "--job", "poster-migrate"])
         mock_run.assert_called_once_with()
+
+
+# ─── 신규 공연 저장 직후 복사 ────────────────────────────────────────────────
+
+
+def _concert(**kwargs) -> dict:
+    base = {
+        "kopis_id": "PF1",
+        "prfnm": "공연",
+        "prfcast": None,
+        "prfpdfrom": "2026-01-01",
+        "prfpdto": "2026-01-02",
+        "fcltynm": "장소",
+        "prfstate": "공연예정",
+        "updatedate": "2025-12-01",
+        "poster_url": "http://www.kopis.or.kr/upload/pfmPoster/PF_1.gif",
+        "price": None,
+        "relates": [],
+    }
+    base.update(kwargs)
+    return base
+
+
+class TestSaveConcertsMarksNewRows:
+    def _save(self, concert, fetchone_side_effect):
+        mock_session = MagicMock()
+        mock_session.execute.return_value.fetchone.side_effect = fetchone_side_effect
+        with patch("db.repository.get_session", return_value=_session_ctx(mock_session)):
+            save_concerts([concert])
+        return concert
+
+    def test_sets_new_concert_id_on_insert(self):
+        # 제목·기간 중복 없음 → INSERT RETURNING id=11
+        concert = self._save(_concert(), [None, (11,)])
+        assert concert["_new_concert_id"] == 11
+
+    def test_not_set_when_kopis_id_already_exists(self):
+        # 중복 없음 → INSERT ON CONFLICT DO NOTHING(None) → 기존 id 조회
+        concert = self._save(_concert(), [None, None, (5,)])
+        assert "_new_concert_id" not in concert
+
+    def test_not_set_when_linked_to_existing_title_match(self):
+        concert = self._save(_concert(), [(99,)])
+        assert "_new_concert_id" not in concert
+
+    def test_not_set_when_session_fails(self):
+        mock_session = MagicMock()
+        mock_session.execute.return_value.fetchone.side_effect = [None, (11,)]
+        ctx = _session_ctx(mock_session)
+        ctx.__exit__ = MagicMock(side_effect=SQLAlchemyError("commit failed"))
+        concert = _concert()
+        with patch("db.repository.get_session", return_value=ctx):
+            save_concerts([concert])
+
+        assert "_new_concert_id" not in concert
+
+
+class TestCopyNewPosters:
+    def test_migrates_only_new_concerts_with_poster(self):
+        concerts = [
+            _concert(_new_concert_id=1),
+            _concert(kopis_id="PF2"),  # 기존 공연
+            _concert(kopis_id="PF3", _new_concert_id=3, poster_url=None),
+            _concert(kopis_id="PF4", _new_concert_id=4, poster_url="https://cdn/p.jpg"),
+        ]
+        with (
+            patch("scheduler.poster.missing_env", return_value=[]),
+            patch("scheduler._migrate_poster", return_value="migrated") as mock_migrate,
+            patch("scheduler.time.sleep") as mock_sleep,
+        ):
+            _copy_new_posters(concerts)
+
+        assert mock_migrate.call_args_list == [
+            call(1, "http://www.kopis.or.kr/upload/pfmPoster/PF_1.gif"),
+            call(4, "https://cdn/p.jpg"),
+        ]
+        assert mock_sleep.call_args_list == [call(0.2)]
+
+    def test_skips_with_warning_when_env_missing(self, caplog):
+        with (
+            patch("scheduler.poster.missing_env", return_value=["R2_ACCOUNT_ID"]),
+            patch("scheduler._migrate_poster") as mock_migrate,
+            caplog.at_level(logging.WARNING, logger="scheduler"),
+        ):
+            _copy_new_posters([_concert(_new_concert_id=1)])
+
+        mock_migrate.assert_not_called()
+        assert "R2_ACCOUNT_ID" in caplog.text
+
+    def test_no_env_warning_when_nothing_new(self, caplog):
+        with (
+            patch("scheduler.poster.missing_env", return_value=["R2_BUCKET"]),
+            caplog.at_level(logging.WARNING, logger="scheduler"),
+        ):
+            _copy_new_posters([_concert()])
+
+        assert caplog.text == ""
+
+
+class TestCopyCalledAfterSave:
+    def test_batch_collect_copies_after_save(self):
+        new_concert = _concert(kopis_id="PF999")
+        order = []
+        with (
+            patch("scheduler.kopis.collect", return_value=[new_concert]),
+            patch("scheduler.get_existing_kopis_ids", return_value=set()),
+            patch("scheduler.get_all_aliases", return_value=[]),
+            patch("scheduler.has_match", return_value=True),
+            patch("scheduler.save_concerts", side_effect=lambda *a, **k: order.append("save")),
+            patch("scheduler._copy_new_posters", side_effect=lambda c: order.append(("copy", c))),
+            patch("scheduler.get_unmatched_concerts", return_value=[]),
+            patch("scheduler.get_concert_ids_by_kopis_ids", return_value={}),
+            patch("scheduler.update_artist_is_coming"),
+            patch("scheduler._load_last_collect_date", return_value=None),
+            patch("scheduler._save_last_collect_date"),
+        ):
+            run_new_concert_collect()
+
+        assert order == ["save", ("copy", [new_concert])]
+
+    def test_single_collect_copies_after_save(self):
+        concert = _concert(kopis_id="PF1")
+        with (
+            patch("scheduler.kopis.collect_by_id", return_value=concert),
+            patch("scheduler.save_concerts", return_value=set()),
+            patch("scheduler._copy_new_posters") as mock_copy,
+            patch(
+                "scheduler.get_concert_by_kopis_id",
+                return_value={"concert_id": 1, "title": "공연", "cast": None},
+            ),
+            patch("scheduler.get_all_aliases", return_value=[]),
+            patch("scheduler.match_concert", return_value=([], None)),
+        ):
+            collect_and_save_concert("PF1")
+
+        mock_copy.assert_called_once_with([concert])

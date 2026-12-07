@@ -422,6 +422,7 @@ def run_new_concert_collect(stdate: Optional[str] = None, use_prfstate: bool = F
         if new_concerts:
             logger.info("신규 공연 %d건 저장 시작", len(new_concerts))
             save_concerts(new_concerts, use_prfstate=use_prfstate)
+            _copy_new_posters(new_concerts)
             unmatched = get_unmatched_concerts()
             all_matches: list[dict] = []
             for concert in unmatched:
@@ -689,6 +690,24 @@ def _delete_poster_object(key: str) -> None:
         logger.warning("R2 객체 삭제 실패: key=%s, %s", key, e)
 
 
+def _copy_new_posters(concerts: list) -> None:
+    """save_concerts가 새로 넣은 공연(_new_concert_id)의 포스터를 바로 R2로 복사한다.
+
+    R2 환경 변수가 없으면 경고만 남기고 건너뛴다 (수집은 계속). 실패분은 04:50 잡이 재시도.
+    """
+    targets = [c for c in concerts if c.get("_new_concert_id") and c.get("poster_url")]
+    if not targets:
+        return
+    missing = poster.missing_env()
+    if missing:
+        logger.warning("R2 환경 변수 미설정 — 신규 공연 포스터 복사 건너뜀: %s", ", ".join(missing))
+        return
+    for i, concert in enumerate(targets):
+        if i:
+            time.sleep(_POSTER_MIGRATE_INTERVAL)
+        _migrate_poster(concert["_new_concert_id"], concert["poster_url"])
+
+
 def run_poster_migrate(limit: Optional[int] = None) -> None:
     """poster_url이 아직 R2가 아닌 공연의 포스터를 R2로 복사한다 (매일 04:50, 백필 CLI).
 
@@ -750,6 +769,7 @@ def collect_and_save_concert(kopis_id: str) -> dict:
         return {"status": "not_found"}
 
     duplicate_kopis_ids = save_concerts([concert], use_prfstate=True)
+    _copy_new_posters([concert])
     if kopis_id in duplicate_kopis_ids:
         return {"status": "skipped", "reason": "duplicate_title"}
 

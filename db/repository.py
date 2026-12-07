@@ -170,11 +170,15 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
     use_prfstate=True이면 prfstate → _KOPIS_STATUS_MAP으로 status를 결정한다.
     기본값(False)은 배치 수집용 PENDING을 사용한다.
 
+    새로 INSERT되어 커밋된 concert dict에는 "_new_concert_id"(concert.id)를 채운다
+    (저장 직후 포스터 R2 복사 대상 식별용).
+
     반환값: title·기간 중복으로 저장을 건너뛴 concert들의 kopis_id 집합
     """
     saved = 0
     duplicate_kopis_ids = set()
     for concert in concerts:
+        new_concert_id = None
         try:
             with get_session() as session:
                 title_match = session.execute(
@@ -265,6 +269,7 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
                 ).fetchone()
 
                 if new_row is not None:
+                    new_concert_id = new_row[0]
                     row = new_row
                 else:
                     row = session.execute(
@@ -288,6 +293,8 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
                             },
                         )
                 saved += 1
+            if new_concert_id is not None:
+                concert["_new_concert_id"] = new_concert_id
         except SQLAlchemyError as e:
             logger.error("공연 저장 실패 — 건너뜀: kopis_id=%s, 오류=%s", concert["kopis_id"], e)
     logger.info(
