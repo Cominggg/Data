@@ -1,0 +1,116 @@
+"""공연 포스터 원본을 Cloudflare R2로 복사한다.
+
+R2 환경 변수가 하나라도 없으면 복사를 건너뛴다 — 호출 쪽이 missing_env()로 확인하고
+경고 로그를 남긴다 (수집 자체는 계속).
+"""
+
+import logging
+import os
+import uuid
+from typing import List, Optional, Tuple
+
+import boto3
+import requests
+from dotenv import load_dotenv
+
+from collectors.kopis import _to_https_url
+
+load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+_ENV_KEYS = (
+    "R2_ACCOUNT_ID",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_BUCKET",
+    "IMAGE_PUBLIC_BASE_URL",
+)
+_EXT_BY_CONTENT_TYPE = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+_MAX_BYTES = 10 * 1024 * 1024
+_TIMEOUT = 30
+_KEY_PREFIX = "concerts/posters/data"
+
+_s3_client = None
+
+
+class PosterCopyError(Exception):
+    """내려받은 응답이 포스터로 쓸 수 없을 때 (HTTP 오류·허용 밖 형식·10MB 초과)."""
+
+
+def missing_env() -> List[str]:
+    """설정되지 않은 R2 환경 변수 이름 목록. 비어 있으면 복사할 수 있다."""
+    return [key for key in _ENV_KEYS if not os.environ.get(key)]
+
+
+def public_base_url() -> Optional[str]:
+    """IMAGE_PUBLIC_BASE_URL (끝 '/' 제거). 미설정 시 None."""
+    base = os.environ.get("IMAGE_PUBLIC_BASE_URL")
+    return base.rstrip("/") if base else None
+
+
+def _client():
+    global _s3_client
+    if _s3_client is None:
+        _s3_client = boto3.client(
+            "s3",
+            endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+            aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+            aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+            region_name="auto",
+        )
+    return _s3_client
+
+
+def download(url: str) -> Tuple[bytes, str]:
+    """포스터 원본을 내려받아 (바이트, Content-Type)을 반환한다.
+
+    http://(www.)kopis.or.kr/ 주소는 https://kopis.or.kr/로 바꿔 요청하고 리다이렉트를 따라간다.
+    HTTP 오류·허용 밖 Content-Type·10MB 초과는 PosterCopyError.
+    """
+    with requests.get(_to_https_url(url), timeout=_TIMEOUT, stream=True) as response:
+        if response.status_code >= 400:
+            raise PosterCopyError(f"HTTP {response.status_code}")
+        content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type not in _EXT_BY_CONTENT_TYPE:
+            raise PosterCopyError(f"허용 밖 형식: {content_type or '(없음)'}")
+        length = response.headers.get("Content-Length")
+        if length and length.isdigit() and int(length) > _MAX_BYTES:
+            raise PosterCopyError(f"10MB 초과: {length}바이트")
+        chunks = []
+        total = 0
+        for chunk in response.iter_content(chunk_size=64 * 1024):
+            total += len(chunk)
+            if total > _MAX_BYTES:
+                raise PosterCopyError("10MB 초과")
+            chunks.append(chunk)
+    return b"".join(chunks), content_type
+
+
+def upload(concert_id: int, body: bytes, content_type: str) -> str:
+    """바이트를 그대로 R2에 올리고 객체 키를 반환한다."""
+    key = f"{_KEY_PREFIX}/{concert_id}/{uuid.uuid4()}.{_EXT_BY_CONTENT_TYPE[content_type]}"
+    _client().put_object(
+        Bucket=os.environ["R2_BUCKET"], Key=key, Body=body, ContentType=content_type
+    )
+    return key
+
+
+def delete(key: str) -> None:
+    """R2 객체를 지운다."""
+    _client().delete_object(Bucket=os.environ["R2_BUCKET"], Key=key)
+
+
+def copy_to_r2(concert_id: int, url: str) -> Tuple[str, str]:
+    """포스터를 내려받아 R2에 올리고 (객체 키, 공개 URL)을 반환한다.
+
+    실패 시 PosterCopyError·requests.RequestException·botocore 예외를 그대로 전파한다.
+    """
+    body, content_type = download(url)
+    key = upload(concert_id, body, content_type)
+    return key, f"{public_base_url()}/{key}"
