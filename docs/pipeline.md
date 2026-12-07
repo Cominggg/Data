@@ -55,7 +55,7 @@ Data는 `concert_id`, `artist_id`만 INSERT(`ON CONFLICT (concert_id, artist_id)
 
 > 계약: [Specification pipeline.md "포스터 R2 이전"](https://github.com/Cominggg/Specification/blob/main/spec/data/pipeline.md)
 
-- 대상: `poster_url IS NOT NULL AND poster_url NOT LIKE '{IMAGE_PUBLIC_BASE_URL}/%'` (상태 무관, 숨김 포함), `id` 오름차순
+- 대상: `poster_url IS NOT NULL AND poster_url <> '' AND poster_url NOT LIKE '{IMAGE_PUBLIC_BASE_URL}/%'` (상태 무관, 숨김 포함), `id` 오름차순
 - 시점: `save_concerts`가 새로 넣은 행(`_new_concert_id`)은 배치·단건 수집 직후 바로 복사, 나머지·실패분은 매일 04:50 `run_poster_migrate`, 기존 공연은 CLI `migrate-posters` 1회
 - 내려받기(`collectors/poster.py`): KOPIS http 주소는 https로 바꿔 요청, 30초·리다이렉트 허용, `image/jpeg|png|webp|gif`·10MB 이하만
 - 저장: `concerts/posters/data/{concert_id}/{UUID}.{ext}`, 원본 바이트·`Content-Type` 그대로

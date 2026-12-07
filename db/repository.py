@@ -803,14 +803,15 @@ def update_concert_fetch_attempted(concert_id: int) -> None:
 def get_concerts_for_poster_migrate(
     public_base_url: str, limit: Optional[int] = None
 ) -> list[dict]:
-    """poster_url이 있고 public_base_url로 시작하지 않는 공연을 id 오름차순으로 반환한다.
+    """poster_url이 비어 있지 않고 public_base_url로 시작하지 않는 공연을 id 오름차순으로 반환한다.
 
     상태와 무관하다(숨김 PENDING·EXCLUDED 포함). limit이 None이면 전체.
     """
     escaped = public_base_url.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     sql = """
         SELECT id, poster_url FROM concert
-        WHERE poster_url IS NOT NULL AND poster_url NOT LIKE :prefix
+        WHERE poster_url IS NOT NULL AND poster_url <> ''
+          AND poster_url NOT LIKE :prefix
         ORDER BY id
     """
     params: dict = {"prefix": escaped + "/%"}

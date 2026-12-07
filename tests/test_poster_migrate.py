@@ -60,6 +60,12 @@ class TestGetConcertsForPosterMigrate:
             {"concert_id": 3, "poster_url": "https://b/p.jpg"},
         ]
 
+    def test_excludes_empty_poster_url(self):
+        """빈 문자열 poster_url은 대상에서 빠져야 한다 (매일 실패 반복 방지)."""
+        _, executed = self._run([], _BASE)
+
+        assert "poster_url <> ''" in str(executed.args[0])
+
     def test_applies_limit(self):
         _, executed = self._run([], _BASE, limit=5)
 
