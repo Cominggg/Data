@@ -106,6 +106,26 @@ class TestDownload:
         with patch("collectors.poster.requests.get", return_value=resp):
             assert len(download("https://x/p")[0]) == 10 * 1024 * 1024
 
+    def test_rejects_when_total_time_exceeds_30s(self):
+        """청크가 계속 와도 연결부터 합계 30초를 넘기면 실패해야 한다."""
+        resp = _response()
+        resp.iter_content.return_value = [b"a", b"b", b"c"]
+        with (
+            patch("collectors.poster.requests.get", return_value=resp),
+            patch("collectors.poster.time.monotonic", side_effect=[0.0, 10.0, 29.9, 30.1]),
+        ):
+            with pytest.raises(PosterCopyError, match="30초"):
+                download("https://x/p")
+
+    def test_accepts_within_30s_total(self):
+        resp = _response()
+        resp.iter_content.return_value = [b"a", b"b"]
+        with (
+            patch("collectors.poster.requests.get", return_value=resp),
+            patch("collectors.poster.time.monotonic", side_effect=[0.0, 15.0, 30.0]),
+        ):
+            assert download("https://x/p")[0] == b"ab"
+
     def test_propagates_network_error(self):
         with patch("collectors.poster.requests.get", side_effect=requests.ConnectionError("down")):
             with pytest.raises(requests.RequestException):

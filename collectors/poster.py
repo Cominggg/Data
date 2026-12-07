@@ -6,6 +6,7 @@ R2 환경 변수가 하나라도 없으면 복사를 건너뛴다 — 호출 쪽
 
 import logging
 import os
+import time
 import uuid
 from typing import List, Optional, Tuple
 
@@ -71,8 +72,10 @@ def download(url: str) -> Tuple[bytes, str]:
     """포스터 원본을 내려받아 (바이트, Content-Type)을 반환한다.
 
     http://(www.)kopis.or.kr/ 주소는 https://kopis.or.kr/로 바꿔 요청하고 리다이렉트를 따라간다.
-    HTTP 오류·허용 밖 Content-Type·10MB 초과는 PosterCopyError.
+    HTTP 오류·허용 밖 Content-Type·10MB 초과·연결부터 끝까지 합계 30초 초과는 PosterCopyError.
+    requests의 timeout은 읽기 1회당 대기라 전체 시간은 청크마다 직접 확인한다.
     """
+    started = time.monotonic()
     with requests.get(to_https_url(url), timeout=_TIMEOUT, stream=True) as response:
         if response.status_code >= 400:
             raise PosterCopyError(f"HTTP {response.status_code}")
@@ -85,6 +88,8 @@ def download(url: str) -> Tuple[bytes, str]:
         chunks = []
         total = 0
         for chunk in response.iter_content(chunk_size=64 * 1024):
+            if time.monotonic() - started > _TIMEOUT:
+                raise PosterCopyError(f"다운로드 {_TIMEOUT}초 초과")
             total += len(chunk)
             if total > _MAX_BYTES:
                 raise PosterCopyError("10MB 초과")
