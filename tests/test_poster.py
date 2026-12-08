@@ -64,6 +64,15 @@ class TestDownload:
 
         assert mock_get.call_args.args[0] == "https://kopis.or.kr/upload/pfmPoster/PF_1.gif"
         assert mock_get.call_args.kwargs["timeout"] == 30
+
+    def test_sends_custom_user_agent(self):
+        """KOPIS가 python-requests 기본 UA를 거부하므로 지정한 UA로 요청해야 한다."""
+        with patch("collectors.poster.requests.get", return_value=_response()) as mock_get:
+            download("https://kopis.or.kr/upload/pfmPoster/PF_1.jpg")
+
+        assert mock_get.call_args.kwargs["headers"] == {
+            "User-Agent": "Mozilla/5.0 (compatible; ComingPosterFetcher/1.0; +https://www.comingg.com)"
+        }
         assert mock_get.call_args.kwargs.get("allow_redirects", True) is True
 
     @pytest.mark.parametrize("content_type", ["image/jpeg", "image/png", "image/webp", "image/gif"])

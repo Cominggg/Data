@@ -38,6 +38,8 @@ _CONTENT_TYPE_ALIASES = {"image/jpg": "image/jpeg"}  # 비표준 표기를 jpeg�
 _MAX_BYTES = 10 * 1024 * 1024
 _TIMEOUT = 30
 _KEY_PREFIX = "concerts/posters/data"
+# KOPIS는 requests 기본 UA(python-requests/x)에 HTTP 400을 준다
+_USER_AGENT = "Mozilla/5.0 (compatible; ComingPosterFetcher/1.0; +https://www.comingg.com)"
 
 _s3_client = None
 _s3_client_lock = threading.Lock()
@@ -84,7 +86,12 @@ def download(url: str) -> Tuple[bytes, str]:
     requests의 timeout은 읽기 1회당 대기라 전체 시간은 청크마다 직접 확인한다.
     """
     started = time.monotonic()
-    with requests.get(to_https_url(url), timeout=_TIMEOUT, stream=True) as response:
+    with requests.get(
+        to_https_url(url),
+        headers={"User-Agent": _USER_AGENT},
+        timeout=_TIMEOUT,
+        stream=True,
+    ) as response:
         if response.status_code >= 400:
             raise PosterCopyError(f"HTTP {response.status_code}")
         content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
