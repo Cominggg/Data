@@ -35,6 +35,7 @@ _EXT_BY_CONTENT_TYPE = {
     "image/gif": "gif",
 }
 _CONTENT_TYPE_ALIASES = {"image/jpg": "image/jpeg"}  # 비표준 표기를 jpeg로 취급
+_OCTET_STREAM = "application/octet-stream"  # KOPIS .jfif 포스터 — 시그니처로 형식을 정한다
 _MAX_BYTES = 10 * 1024 * 1024
 _TIMEOUT = 30
 _KEY_PREFIX = "concerts/posters/data"
@@ -78,11 +79,26 @@ def _client():
         return _s3_client
 
 
+def _sniff_content_type(body: bytes) -> Optional[str]:
+    """파일 시그니처로 이미지 형식을 판별한다. 판별되지 않으면 None."""
+    if body.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if body.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if body.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def download(url: str) -> Tuple[bytes, str]:
     """포스터 원본을 내려받아 (바이트, Content-Type)을 반환한다.
 
     http://(www.)kopis.or.kr/ 주소는 https://kopis.or.kr/로 바꿔 요청하고 리다이렉트를 따라간다.
-    HTTP 오류·허용 밖 Content-Type·10MB 초과·연결부터 끝까지 합계 30초 초과는 PosterCopyError.
+    Content-Type이 application/octet-stream이면 파일 시그니처로 형식을 정한다.
+    HTTP 오류·허용 밖 Content-Type(시그니처 판별 실패 포함)·10MB 초과·
+    연결부터 끝까지 합계 30초 초과는 PosterCopyError.
     requests의 timeout은 읽기 1회당 대기라 전체 시간은 청크마다 직접 확인한다.
     """
     started = time.monotonic()
@@ -96,7 +112,7 @@ def download(url: str) -> Tuple[bytes, str]:
             raise PosterCopyError(f"HTTP {response.status_code}")
         content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
         content_type = _CONTENT_TYPE_ALIASES.get(content_type, content_type)
-        if content_type not in _EXT_BY_CONTENT_TYPE:
+        if content_type not in _EXT_BY_CONTENT_TYPE and content_type != _OCTET_STREAM:
             raise PosterCopyError(f"허용 밖 형식: {content_type or '(없음)'}")
         length = response.headers.get("Content-Length")
         if length and length.isdigit() and int(length) > _MAX_BYTES:
@@ -110,7 +126,12 @@ def download(url: str) -> Tuple[bytes, str]:
             if total > _MAX_BYTES:
                 raise PosterCopyError("10MB 초과")
             chunks.append(chunk)
-    return b"".join(chunks), content_type
+    body = b"".join(chunks)
+    if content_type == _OCTET_STREAM:
+        content_type = _sniff_content_type(body)
+        if content_type is None:
+            raise PosterCopyError(f"{_OCTET_STREAM} 시그니처 판별 실패")
+    return body, content_type
 
 
 def upload(concert_id: int, body: bytes, content_type: str) -> str:

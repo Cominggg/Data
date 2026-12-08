@@ -82,6 +82,41 @@ class TestDownload:
         ):
             assert download("https://x/p")[1] == content_type
 
+    @pytest.mark.parametrize(
+        "body,expected",
+        [
+            (b"\xff\xd8\xff\xe0\x00\x10JFIF", "image/jpeg"),
+            (b"\x89PNG\r\n\x1a\n\x00\x00", "image/png"),
+            (b"GIF87a\x01\x00", "image/gif"),
+            (b"GIF89a\x01\x00", "image/gif"),
+            (b"RIFF\x24\x00\x00\x00WEBPVP8 ", "image/webp"),
+        ],
+    )
+    def test_octet_stream_uses_file_signature(self, body, expected):
+        """application/octet-stream이면 파일 시그니처로 형식을 정해야 한다 (KOPIS .jfif)."""
+        resp = _response(content_type="application/octet-stream", body=body)
+        with patch("collectors.poster.requests.get", return_value=resp):
+            assert download("https://x/p.jfif") == (body, expected)
+
+    @pytest.mark.parametrize(
+        "body", [b"<html>oops</html>", b"RIFF\x24\x00\x00\x00WAVEfmt ", b"\xff\xd8", b""]
+    )
+    def test_octet_stream_rejects_unknown_signature(self, body):
+        resp = _response(content_type="application/octet-stream", body=body)
+        with patch("collectors.poster.requests.get", return_value=resp):
+            with pytest.raises(PosterCopyError, match="시그니처"):
+                download("https://x/p.bin")
+
+    def test_octet_stream_upload_uses_sniffed_type(self, r2_env, mock_s3):
+        """판별한 형식이 저장 Content-Type·확장자가 되어야 한다."""
+        body = b"\xff\xd8\xff\xe0JFIF"
+        resp = _response(content_type="application/octet-stream", body=body)
+        with patch("collectors.poster.requests.get", return_value=resp):
+            key, _ = copy_to_r2(62, "http://www.kopis.or.kr/upload/pfmPoster/PF_62.jfif")
+
+        assert key.startswith("concerts/posters/data/62/") and key.endswith(".jpg")
+        assert mock_s3.put_object.call_args.kwargs["ContentType"] == "image/jpeg"
+
     def test_treats_image_jpg_as_jpeg(self):
         """비표준 image/jpg는 image/jpeg로 취급해야 한다 (확장자 jpg)."""
         resp = _response(content_type="image/jpg")
