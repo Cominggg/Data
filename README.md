@@ -185,7 +185,7 @@ ruff check .    # 린트
 
 ## CI/CD
 
-- **CI** ([`ci.yml`](.github/workflows/ci.yml)): 모든 브랜치 push 및 main 대상 PR에서 `ruff check .` + `pytest` 실행
+- **CI** ([`ci.yml`](.github/workflows/ci.yml)): main 대상 PR을 열 때와 PR 브랜치에 커밋을 push할 때 `ruff check .` + `pytest` 실행 (병합 뒤 main push에서는 CI를 다시 돌리지 않음)
 - **CD** ([`cd.yml`](.github/workflows/cd.yml)): main 브랜치 push 시 Docker 이미지(`python:3.9-slim` 기반)를 빌드해 `ghcr.io/cominggg/coming-data:latest`로 푸시하고, SSH로 운영 서버에 접속해 GitHub Secrets 값으로 `data.env`를 갱신한 뒤 `docker compose pull data` · `up -d data`로 배포
 
 ## AI 협업 워크플로우
@@ -255,6 +255,16 @@ Bash 훅은 실수 방지용입니다. 문자열 조립처럼 의도적으로 �
 레포별 구현·리뷰·QA·PR은 워크트리마다 분리된 워커가 맡습니다.
 이 레포의 [`orca.yaml`](orca.yaml)(워크트리 setup)과 [`.claude/settings.json`](.claude/settings.json)(권한·훅)이 Data 워커의 작업 환경을 정합니다.
 워커는 배정된 워크트리에서만 작업하고, 커밋까지만 하며 push·PR은 지시가 있을 때만 합니다.
+
+### 사용 플러그인
+
+[`.claude/settings.json`](.claude/settings.json)의 `enabledPlugins` 기준입니다.
+
+| 플러그인 | 용도 | 상태 |
+|---------|------|------|
+| `ponytail` | 최소한의 코드로 작성하게 하는 "lazy senior dev" 모드 (플러그인 README 기준) | 사용 |
+| `humanize-korean` | AI가 쓴 한글의 번역투·기계적 문체를 윤문 (작성자의 개인 플러그인) | 이 레포에서 끔 |
+| `diagram-design` | 아키텍처·플로우차트 등 다이어그램을 HTML·SVG로 생성 (작성자의 개인 플러그인) | 이 레포에서 끔 |
 
 ## 관련 레포지토리
 
