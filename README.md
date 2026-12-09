@@ -106,7 +106,6 @@ coming-data/
 ├── docs/pipeline.md       # 파이프라인 상세 로직·매칭 알고리즘
 ├── scheduler.py           # APScheduler 진입점 (내부 API 서버도 함께 기동)
 ├── api.py                 # 내부 FastAPI 서버 — 백엔드 → Data 수집 트리거
-├── orca.yaml              # Orca 워크트리 setup
 ├── Dockerfile
 └── pyproject.toml
 ```
@@ -187,21 +186,19 @@ ruff check .    # 린트
 
 | 단계 | 스킬·에이전트 |
 |------|--------------|
-| 계획 | `/issue`, `/plan-issue` (작성자의 전역 스킬) |
+| 계획 | `/issue`, `/plan-issue` |
 | 구현 | [`data-implementer`](.claude/agents/data-implementer.md) |
 | 테스트 | [`write-tests`](.claude/agents/write-tests.md), [`/test`](.claude/skills/test/SKILL.md) |
 | 리뷰 | [`/data-review`](.claude/skills/data-review/SKILL.md) |
-| PR | `/commit`, `/pr` (작성자의 전역 스킬) |
+| PR | `/commit`, `/pr` |
 
 `data-implementer`와 `write-tests`는 수정 범위가 겹치지 않아 병렬로 실행합니다. 실행 순서, 병렬 실행 기준, 훅, 리뷰 체크리스트는 [`CLAUDE.md`](CLAUDE.md)와 [`.claude/`](.claude/)에 있습니다.
 
 ### 사용 플러그인
 
-- [Ponytail](https://github.com/DietrichGebert/ponytail): 가장 단순한 해법을 택하게 하는 코딩 모드 — [`.claude/settings.json`](.claude/settings.json)에서 적용 중
-
-### 레포 간 작업
-
-여러 레포에 걸친 변경은 Specification 레포의 조율 세션이 G0(기획)·G1(계약)·G2(결과)·G3(배포) 게이트로 진행하고, 레포별 구현·리뷰·PR은 워크트리마다 분리된 워커가 맡습니다. 이 레포의 [`orca.yaml`](orca.yaml)이 Data 워커의 워크트리 환경(`.env` 복사)을 준비합니다.
+| 플러그인 | 용도 |
+|---|---|
+| [Ponytail](https://github.com/DietrichGebert/ponytail) | 가장 단순한 해법을 택하는 코딩 모드 |
 
 ---
 
