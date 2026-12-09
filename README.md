@@ -77,6 +77,7 @@ coming-data/
 ├── collectors/
 │   ├── artist_image.py    # Spotify Web API 아티스트 프로필 이미지 수집
 │   ├── kopis.py           # KOPIS API 수집
+│   ├── kopis_url.py       # KOPIS http 이미지 주소 → https 변환
 │   ├── ja_romanize.py     # sort_name 로마자 표기 → 한글 alias 규칙 변환
 │   ├── musicbrainz.py     # MusicBrainz 아티스트·멤버 수집
 │   ├── poster.py          # 공연 포스터 원본 → Cloudflare R2 복사
@@ -97,7 +98,8 @@ coming-data/
 │   ├── agents/            # data-implementer, write-tests 로컬 에이전트
 │   ├── skills/            # data-review, test 로컬 스킬
 │   ├── hooks/             # 훅 스크립트 (시크릿 차단, 편집 후 ruff·테스트)
-│   └── settings.json      # 권한·훅 등록
+│   └── settings.json      # 권한·훅·플러그인 등록
+├── orca.yaml              # Orca 워크트리 setup (메인 체크아웃의 .env 복사)
 ├── scheduler.py           # APScheduler 진입점 (내부 API 서버도 함께 기동)
 ├── api.py                 # 내부 FastAPI 서버 — BE→Data 수집 트리거 (X-Internal-Secret 인증)
 ├── Dockerfile
@@ -130,6 +132,11 @@ MUSICBRAINZ_USER_AGENT=
 SETLISTFM_API_KEY=
 SPOTIFY_CLIENT_ID=
 SPOTIFY_CLIENT_SECRET=
+R2_ACCOUNT_ID=         # 포스터 R2 복사 — R2_* 와 IMAGE_PUBLIC_BASE_URL 중 하나라도 없으면 복사 생략
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+R2_BUCKET=
+IMAGE_PUBLIC_BASE_URL=
 INTERNAL_SECRET=       # 미설정 시 내부 API 요청이 모두 401
 DISCORD_WEBHOOK_URL=   # 선택 — 미설정 시 알림 생략
 API_HOST=              # 선택 — 내부 API 바인딩 호스트 (기본 0.0.0.0)
@@ -193,7 +200,7 @@ Claude Code 에이전트·스킬·훅으로 이슈부터 PR까지 진행합니�
 | 리뷰 | `/data-review` | 프로젝트 규칙 위반 검토 — 🔴 critical 0건이어야 커밋 |
 | 커밋·PR | `/commit`, `/pr` | 컨벤션(`[{type}] 요약`)에 맞춘 커밋·PR 작성 |
 
-`data-review`, `test` 스킬과 두 에이전트는 이 레포의 [`.claude/`](.claude/)에 포함돼 있습니다. `/issue`, `/plan-issue`, `/commit`, `/pr`은 작성자의 전역 Claude Code 스킬이라 레포에는 없습니다.
+`data-review`, `test` 스킬과 두 에이전트는 이 레포의 [`.claude/`](.claude/)에 포함돼 있습니다. [`settings.json`](.claude/settings.json)은 기능 브랜치 push만 허용하고 force push·main/develop 직접 push·원격 브랜치 삭제는 거부합니다. `/issue`, `/plan-issue`, `/commit`, `/pr`은 작성자의 전역 Claude Code 스킬이라 레포에는 없습니다.
 
 ### 에이전트 역할 분리와 병렬 실행
 
