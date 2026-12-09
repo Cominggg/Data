@@ -1,0 +1,4 @@
+scripts:
+  setup: |
+    # 워크트리에는 gitignore된 로컬 설정이 없으므로 메인 체크아웃에서 복사한다 (내용은 읽지 않는다)
+    [ -f "$ORCA_ROOT_PATH/.env" ] && cp "$ORCA_ROOT_PATH/.env" .env || true

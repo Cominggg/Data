@@ -19,7 +19,47 @@
       "WebFetch(domain:api.setlist.fm)",
       "WebFetch(domain:kopis.or.kr)",
       "WebFetch(domain:openapi.kopis.or.kr)",
-      "WebFetch(domain:wiki.musicbrainz.org)"
+      "WebFetch(domain:wiki.musicbrainz.org)",
+      "Bash(git push -u origin feat/*)",
+      "Bash(git push -u origin fix/*)",
+      "Bash(git push -u origin refactor/*)",
+      "Bash(git push -u origin docs/*)",
+      "Bash(git push -u origin chore/*)",
+      "Bash(git push -u origin test/*)",
+      "Bash(git push -u origin style/*)",
+      "Bash(git push -u origin perf/*)",
+      "Bash(git push -u origin ui/*)",
+      "Bash(git push origin feat/*)",
+      "Bash(git push origin fix/*)",
+      "Bash(git push origin refactor/*)",
+      "Bash(git push origin docs/*)",
+      "Bash(git push origin chore/*)",
+      "Bash(git push origin test/*)",
+      "Bash(git push origin style/*)",
+      "Bash(git push origin perf/*)",
+      "Bash(git push origin ui/*)"
+    ],
+    "deny": [
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push --force-with-lease *)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(git push * --force-with-lease*)",
+      "Bash(git push * --delete *)",
+      "Bash(git push * -d *)",
+      "Bash(git push --delete *)",
+      "Bash(git push -d *)",
+      "Bash(git push * main)",
+      "Bash(git push * develop)",
+      "Bash(git push * HEAD:main)",
+      "Bash(git push * HEAD:develop)",
+      "Bash(git push * :main)",
+      "Bash(git push * :develop)",
+      "Bash(git push * +*)",
+      "Bash(git push *:main)",
+      "Bash(git push *:develop)"
     ]
   },
   "hooks": {
@@ -47,5 +87,18 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "ponytail@ponytail": true,
+    "humanize-korean@im-not-ai": false,
+    "diagram-design@diagram-design": false
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      }
+    }
   }
 }
