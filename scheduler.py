@@ -8,10 +8,11 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import List, Optional, Set
+from urllib.parse import urlparse
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from collectors import artist_image, ja_romanize, kopis, musicbrainz, release, setlist
+from collectors import artist_image, ja_romanize, kopis, musicbrainz, poster, release, setlist
 from collectors.spotify_client import SpotifyRateLimitError
 from db.repository import (
     get_all_aliases,
@@ -25,6 +26,7 @@ from db.repository import (
     get_concert_by_kopis_id,
     get_concert_ids_by_kopis_ids,
     get_concert_with_artist,
+    get_concerts_for_poster_migrate,
     get_existing_kopis_ids,
     get_existing_release_spotify_ids,
     get_matched_artists_with_spotify,
@@ -39,6 +41,7 @@ from db.repository import (
     save_setlists,
     update_artist_image,
     update_artist_is_coming,
+    update_concert_poster_url,
     update_concert_status_by_date,
     update_spotify_album_total,
     upsert_artist_url,
@@ -60,6 +63,7 @@ _STATUS_UPDATE_CHECKPOINT = os.path.join(_CHECKPOINT_DIR, "status_update.json")
 _IMAGE_FAILED_PATH = os.path.join(_CHECKPOINT_DIR, "image_failed.json")
 _BAN_MARGIN_HOURS = 25  # Spotify 24h 밴 + 1h 마진
 _IMAGE_RETRY_DAYS = 30  # 이미지 미해결 아티스트 재시도 주기
+_POSTER_MIGRATE_INTERVAL = 0.2  # 포스터 R2 복사 건 사이 대기(초)
 
 _scheduler: Optional[BackgroundScheduler] = None  # main()에서 데몬 실행 시에만 할당됨
 
@@ -418,6 +422,7 @@ def run_new_concert_collect(stdate: Optional[str] = None, use_prfstate: bool = F
         if new_concerts:
             logger.info("신규 공연 %d건 저장 시작", len(new_concerts))
             save_concerts(new_concerts, use_prfstate=use_prfstate)
+            _copy_new_posters(new_concerts)
             unmatched = get_unmatched_concerts()
             all_matches: list[dict] = []
             for concert in unmatched:
@@ -652,6 +657,100 @@ def run_setlist_collect() -> None:
         logger.info("=== setlist 수집 잡 완료 ===")
 
 
+def _migrate_poster(concert_id: int, poster_url: str) -> str:
+    """포스터 1건을 R2로 복사하고 poster_url을 조건부로 바꾼다.
+
+    반환: "migrated"(성공) / "failed"(원본 유지, 다음 날 재시도) /
+    "skipped"(그 사이 poster_url이 바뀌어 올린 객체를 지움). 예외는 흡수한다.
+    """
+    try:
+        key, new_url = poster.copy_to_r2(concert_id, poster_url)
+    except Exception as e:
+        logger.warning(
+            "포스터 R2 복사 실패 — 원본 유지: concert_id=%d, url=%s, %s", concert_id, poster_url, e
+        )
+        return "failed"
+    try:
+        updated = update_concert_poster_url(concert_id, poster_url, new_url)
+    except Exception as e:
+        logger.warning("포스터 URL 갱신 실패 — 올린 객체 삭제: concert_id=%d, %s", concert_id, e)
+        _delete_poster_object(key)
+        return "failed"
+    if not updated:
+        logger.info("poster_url이 그 사이 바뀜 — 올린 객체 삭제: concert_id=%d", concert_id)
+        _delete_poster_object(key)
+        return "skipped"
+    return "migrated"
+
+
+def _delete_poster_object(key: str) -> None:
+    try:
+        poster.delete(key)
+    except Exception as e:
+        logger.warning("R2 객체 삭제 실패: key=%s, %s", key, e)
+
+
+def _copy_new_posters(concerts: list) -> None:
+    """save_concerts가 새로 넣은 공연(_new_concert_id)의 포스터를 바로 R2로 복사한다.
+
+    R2 환경 변수가 없으면 경고만 남기고 건너뛴다 (수집은 계속). 실패분은 04:50 잡이 재시도.
+    """
+    targets = [c for c in concerts if c.get("_new_concert_id") and c.get("poster_url")]
+    if not targets:
+        return
+    missing = poster.missing_env()
+    if missing:
+        logger.warning("R2 환경 변수 미설정 — 신규 공연 포스터 복사 건너뜀: %s", ", ".join(missing))
+        return
+    for i, concert in enumerate(targets):
+        if i:
+            time.sleep(_POSTER_MIGRATE_INTERVAL)
+        _migrate_poster(concert["_new_concert_id"], concert["poster_url"])
+
+
+def run_poster_migrate(limit: Optional[int] = None) -> None:
+    """poster_url이 아직 R2가 아닌 공연의 포스터를 R2로 복사한다 (매일 04:50, 백필 CLI).
+
+    상태 무관(숨김 포함), id 오름차순, 1건씩 순차·건 사이 0.2초.
+    R2 환경 변수가 없으면 경고만 남기고 건너뛴다.
+    """
+    with _job_timer("포스터 R2 이전 잡"):
+        missing = poster.missing_env()
+        if missing:
+            logger.warning("R2 환경 변수 미설정 — 포스터 R2 이전 건너뜀: %s", ", ".join(missing))
+            return
+        targets = get_concerts_for_poster_migrate(poster.public_base_url(), limit)
+        logger.info("=== 포스터 R2 이전 잡 시작: 대상 %d건 ===", len(targets))
+        counts = {"migrated": 0, "failed": 0, "skipped": 0}
+        for i, target in enumerate(targets):
+            if i:
+                time.sleep(_POSTER_MIGRATE_INTERVAL)
+            counts[_migrate_poster(target["concert_id"], target["poster_url"])] += 1
+        logger.info(
+            "=== 포스터 R2 이전 잡 완료: 처리 %d, 성공 %d, 실패 %d, 건너뜀 %d ===",
+            len(targets),
+            counts["migrated"],
+            counts["failed"],
+            counts["skipped"],
+        )
+
+
+def report_poster_migrate_targets(limit: Optional[int] = None) -> None:
+    """migrate-posters --dry-run: 대상 건수와 출처 도메인별 건수만 로그로 남긴다."""
+    base_url = poster.public_base_url()
+    if not base_url:
+        logger.warning("IMAGE_PUBLIC_BASE_URL 미설정 — 대상을 판별할 수 없어 건너뜀")
+        return
+    targets = get_concerts_for_poster_migrate(base_url, limit)
+    by_domain: dict = {}
+    for target in targets:
+        domain = urlparse(target["poster_url"]).netloc or "(도메인 없음)"
+        by_domain[domain] = by_domain.get(domain, 0) + 1
+    logger.info("[dry-run] 포스터 R2 이전 대상: %d건", len(targets))
+    for domain, count in sorted(by_domain.items(), key=lambda kv: (-kv[1], kv[0])):
+        logger.info("[dry-run]   %s: %d건", domain, count)
+
+
 def collect_and_save_concert(kopis_id: str) -> dict:
     """단건 KOPIS 공연을 수집해 alias 매칭 후 DB에 저장한다.
 
@@ -670,6 +769,7 @@ def collect_and_save_concert(kopis_id: str) -> dict:
         return {"status": "not_found"}
 
     duplicate_kopis_ids = save_concerts([concert], use_prfstate=True)
+    _copy_new_posters([concert])
     if kopis_id in duplicate_kopis_ids:
         return {"status": "skipped", "reason": "duplicate_title"}
 
@@ -759,6 +859,7 @@ def _build_scheduler() -> BackgroundScheduler:
     scheduler.add_job(run_ja_romanize_collect, "cron", day_of_week="thu", hour=3)
     scheduler.add_job(run_artist_image_update, "cron", day_of_week="thu", hour=2)
     scheduler.add_job(run_setlist_collect, "cron", hour=6)
+    scheduler.add_job(run_poster_migrate, "cron", hour=4, minute=50)
     return scheduler
 
 
@@ -768,13 +869,21 @@ def main() -> None:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["init", "recover", "collect-release", "collect-setlist", "run-job"],
+        choices=[
+            "init",
+            "recover",
+            "collect-release",
+            "collect-setlist",
+            "run-job",
+            "migrate-posters",
+        ],
         help=(
             "init: 초기 아티스트·릴리즈 수집 후 종료 / "
             "recover: 누락 이미지·릴리즈 재수집 / "
             "collect-release: 단건 아티스트 릴리즈 수집 / "
             "collect-setlist: 공연완료 공연 셋리스트 수집 / "
-            "run-job: 단일 잡 즉시 실행 (--job으로 잡 선택)"
+            "run-job: 단일 잡 즉시 실행 (--job으로 잡 선택) / "
+            "migrate-posters: 포스터 R2 이전 1회 실행 (백필)"
         ),
     )
     parser.add_argument(
@@ -831,8 +940,19 @@ def main() -> None:
             "ja-romanize",
             "artist-image",
             "setlist",
+            "poster-migrate",
         ],
         help="즉시 실행할 잡 이름 (run-job 전용)",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help="처리할 최대 공연 수 (migrate-posters 전용, 미지정 시 전체)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="대상 건수와 출처 도메인별 건수만 출력, 변경 없음 (migrate-posters 전용)",
     )
     args = parser.parse_args()
 
@@ -890,11 +1010,22 @@ def main() -> None:
             "ja-romanize": run_ja_romanize_collect,
             "artist-image": run_artist_image_update,
             "setlist": run_setlist_collect,
+            "poster-migrate": run_poster_migrate,
         }
         _ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         _log_path = os.path.join(os.path.dirname(__file__), "logs", f"run_job_{args.job}_{_ts}.log")
         _attach_file_handler(_log_path)
         _job_map[args.job]()
+        return
+
+    if args.command == "migrate-posters":
+        _ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        _log_path = os.path.join(os.path.dirname(__file__), "logs", f"migrate_posters_{_ts}.log")
+        _attach_file_handler(_log_path)
+        if args.dry_run:
+            report_poster_migrate_targets(limit=args.limit)
+        else:
+            run_poster_migrate(limit=args.limit)
         return
 
     import uvicorn

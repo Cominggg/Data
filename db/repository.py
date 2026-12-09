@@ -170,11 +170,15 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
     use_prfstate=True이면 prfstate → _KOPIS_STATUS_MAP으로 status를 결정한다.
     기본값(False)은 배치 수집용 PENDING을 사용한다.
 
+    새로 INSERT되어 커밋된 concert dict에는 "_new_concert_id"(concert.id)를 채운다
+    (저장 직후 포스터 R2 복사 대상 식별용).
+
     반환값: title·기간 중복으로 저장을 건너뛴 concert들의 kopis_id 집합
     """
     saved = 0
     duplicate_kopis_ids = set()
     for concert in concerts:
+        new_concert_id = None
         try:
             with get_session() as session:
                 title_match = session.execute(
@@ -265,15 +269,7 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
                 ).fetchone()
 
                 if new_row is not None:
-                    concert_id = new_row[0]
-                    for position, url in enumerate(concert.get("still_urls", [])):
-                        session.execute(
-                            text("""
-                                INSERT INTO concert_image (concert_id, url, position)
-                                VALUES (:concert_id, :url, :position)
-                            """),
-                            {"concert_id": concert_id, "url": url, "position": position},
-                        )
+                    new_concert_id = new_row[0]
                     row = new_row
                 else:
                     row = session.execute(
@@ -297,6 +293,8 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
                             },
                         )
                 saved += 1
+            if new_concert_id is not None:
+                concert["_new_concert_id"] = new_concert_id
         except SQLAlchemyError as e:
             logger.error("공연 저장 실패 — 건너뜀: kopis_id=%s, 오류=%s", concert["kopis_id"], e)
     logger.info(
@@ -800,3 +798,36 @@ def update_concert_fetch_attempted(concert_id: int) -> None:
             text("UPDATE concert SET fetch_attempted_at = NOW() WHERE id = :id"),
             {"id": concert_id},
         )
+
+
+def get_concerts_for_poster_migrate(
+    public_base_url: str, limit: Optional[int] = None
+) -> list[dict]:
+    """poster_url이 비어 있지 않고 public_base_url로 시작하지 않는 공연을 id 오름차순으로 반환한다.
+
+    상태와 무관하다(숨김 PENDING·EXCLUDED 포함). limit이 None이면 전체.
+    """
+    escaped = public_base_url.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    sql = """
+        SELECT id, poster_url FROM concert
+        WHERE poster_url IS NOT NULL AND poster_url <> ''
+          AND poster_url NOT LIKE :prefix
+        ORDER BY id
+    """
+    params: dict = {"prefix": escaped + "/%"}
+    if limit is not None:
+        sql += " LIMIT :limit"
+        params["limit"] = limit
+    with get_session() as session:
+        rows = session.execute(text(sql), params).fetchall()
+    return [{"concert_id": row[0], "poster_url": row[1]} for row in rows]
+
+
+def update_concert_poster_url(concert_id: int, old_url: str, new_url: str) -> bool:
+    """poster_url이 아직 old_url일 때만 new_url로 바꾼다. 바뀌었으면 True."""
+    with get_session() as session:
+        result = session.execute(
+            text("UPDATE concert SET poster_url = :new WHERE id = :id AND poster_url = :old"),
+            {"new": new_url, "id": concert_id, "old": old_url},
+        )
+    return result.rowcount == 1

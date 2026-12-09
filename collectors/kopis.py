@@ -10,6 +10,8 @@ from typing import Optional
 import requests
 from dotenv import load_dotenv
 
+from collectors.kopis_url import to_https_url
+
 load_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -52,16 +54,6 @@ def _text(elem: ET.Element, tag: str) -> Optional[str]:
     return child.text if child is not None else None
 
 
-_KOPIS_HTTP_RE = re.compile(r"^http://(www\.)?kopis\.or\.kr/")
-
-
-def _to_https_url(url: Optional[str]) -> Optional[str]:
-    """http://(www.)kopis.or.kr/ 주소를 https://kopis.or.kr/로 바꾼다. 그 외 주소는 그대로 둔다."""
-    if not url:
-        return url
-    return _KOPIS_HTTP_RE.sub("https://kopis.or.kr/", url)
-
-
 def _get(params: dict) -> ET.Element:
     response = requests.get(_BASE_URL, params=params, timeout=30)
     response.raise_for_status()
@@ -89,7 +81,6 @@ _DETAIL_FALLBACK = {
     "relates": [],
     "updatedate": None,
     "visit": None,
-    "still_urls": [],
 }
 _DETAIL_WORKERS = 8
 
@@ -108,20 +99,13 @@ def _fetch_detail(kopis_id: str) -> dict:
     db = root.find("db")
     if db is None:
         return _DETAIL_FALLBACK
-    styurls_elem = db.find("styurls")
-    still_urls = (
-        [_to_https_url(el.text) for el in styurls_elem.findall("styurl") if el.text]
-        if styurls_elem is not None
-        else []
-    )
     return {
         "prfcast": _text(db, "prfcast"),
-        "poster_url": _to_https_url(_text(db, "poster")),
+        "poster_url": to_https_url(_text(db, "poster")),
         "relates": _parse_relates(db.find("relates")),
         "price": _text(db, "pcseguidance"),
         "updatedate": _parse_kopis_date(_text(db, "updatedate")),
         "visit": _text(db, "visit"),
-        "still_urls": still_urls,
     }
 
 
@@ -189,12 +173,6 @@ def collect_by_id(kopis_id: str) -> Optional[dict]:
     db = root.find("db")
     if db is None:
         return None
-    styurls_elem = db.find("styurls")
-    still_urls = (
-        [_to_https_url(el.text) for el in styurls_elem.findall("styurl") if el.text]
-        if styurls_elem is not None
-        else []
-    )
     return {
         "kopis_id": _text(db, "mt20id") or kopis_id,
         "prfnm": _text(db, "prfnm"),
@@ -203,12 +181,11 @@ def collect_by_id(kopis_id: str) -> Optional[dict]:
         "prfpdto": _parse_kopis_date(_text(db, "prfpdto")),
         "fcltynm": _text(db, "fcltynm"),
         "prfstate": _text(db, "prfstate"),
-        "poster_url": _to_https_url(_text(db, "poster")),
+        "poster_url": to_https_url(_text(db, "poster")),
         "price": _text(db, "pcseguidance"),
         "relates": _parse_relates(db.find("relates")),
         "updatedate": _parse_kopis_date(_text(db, "updatedate")),
         "visit": _text(db, "visit"),
-        "still_urls": still_urls,
     }
 
 
@@ -233,7 +210,6 @@ def _fetch_and_merge(concert: dict) -> Optional[dict]:
                         "relates": [],
                         "updatedate": None,
                         "visit": None,
-                        "still_urls": [],
                     }
                 )
             else:
