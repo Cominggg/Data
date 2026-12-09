@@ -108,6 +108,12 @@ coming-data/
 
 ## 시작하기
 
+### 요구 사항
+
+- Python 3.9 (`pyproject.toml`의 `requires-python = ">=3.9"`, CI·Docker도 3.9 사용)
+- PostgreSQL — 테이블은 백엔드(Spring) Flyway가 만들므로 마이그레이션이 적용된 DB가 필요합니다
+- 외부 API 키 — KOPIS, setlist.fm, Spotify, MusicBrainz User-Agent (Discord·R2는 선택)
+
 ### 설치
 
 ```bash
@@ -117,9 +123,9 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-### 환경변수
+### 환경 변수
 
-`.env` 파일에 아래 값을 설정합니다.
+`.env` 파일에 아래 이름의 값을 설정합니다 (값은 커밋하지 않습니다).
 
 ```
 DB_HOST=
@@ -168,17 +174,19 @@ python scheduler.py collect-setlist                    # 공연완료 공연 셋
 python scheduler.py migrate-posters [--limit N] [--dry-run]
 ```
 
-## 테스트 & 린트
+## 테스트
 
 ```bash
-pytest          # 단위 테스트 (통합 테스트 제외)
+pytest          # 단위 테스트 (통합 테스트 제외, 커버리지 출력)
 ruff check .    # 린트
 ```
+
+테스트는 [`tests/`](tests/)에 있고, `integration` 마커가 붙은 실제 DB·외부 API 테스트는 기본 실행에서 제외됩니다 (`pyproject.toml`).
 
 ## CI/CD
 
 - **CI** ([`ci.yml`](.github/workflows/ci.yml)): 모든 브랜치 push 및 main 대상 PR에서 `ruff check .` + `pytest` 실행
-- **CD** ([`cd.yml`](.github/workflows/cd.yml)): main 브랜치 push 시 Docker 이미지를 빌드해 GHCR에 푸시하고, SSH로 운영 서버에 접속해 `docker compose`로 배포
+- **CD** ([`cd.yml`](.github/workflows/cd.yml)): main 브랜치 push 시 Docker 이미지(`python:3.9-slim` 기반)를 빌드해 `ghcr.io/cominggg/coming-data:latest`로 푸시하고, SSH로 운영 서버에 접속해 GitHub Secrets 값으로 `data.env`를 갱신한 뒤 `docker compose pull data` · `up -d data`로 배포
 
 ## AI 협업 워크플로우
 
@@ -239,6 +247,14 @@ Claude Code 에이전트·스킬·훅으로 이슈부터 PR까지 진행합니�
 Bash 훅은 실수 방지용입니다. 문자열 조립처럼 의도적으로 우회하는 명령까지 막지는 않습니다.
 
 시크릿이 대화 기록에 남지 않도록 읽기도 막습니다. 따라서 Claude는 `.env` 내용을 직접 볼 수 없으므로, 환경변수 문제는 변수 이름을 알려주면 사용자가 값을 확인하는 방식으로 디버깅합니다.
+
+### 레포 간 작업 (Orca 오케스트레이션)
+
+여러 레포에 걸친 계약 변경은 Specification 레포의 조율 세션이 진행합니다.
+조율 세션은 G0(기획)·G1(계약)·G2(결과)·G3(배포) 승인 게이트마다 사용자 확인을 받습니다.
+레포별 구현·리뷰·QA·PR은 워크트리마다 분리된 워커가 맡습니다.
+이 레포의 [`orca.yaml`](orca.yaml)(워크트리 setup)과 [`.claude/settings.json`](.claude/settings.json)(권한·훅)이 Data 워커의 작업 환경을 정합니다.
+워커는 배정된 워크트리에서만 작업하고, 커밋까지만 하며 push·PR은 지시가 있을 때만 합니다.
 
 ## 관련 레포지토리
 
