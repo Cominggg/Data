@@ -19,7 +19,7 @@
 
   <br />
 
-  **[→ comingg.com](https://comingg.com)**
+  **[→ www.comingg.com](https://www.comingg.com)**
 
 </div>
 
