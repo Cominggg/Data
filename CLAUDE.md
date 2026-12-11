@@ -9,6 +9,7 @@ coming-data/
 ├── collectors/
 │   ├── artist_image.py    # Spotify Web API 아티스트 프로필 이미지 수집
 │   ├── kopis.py           # KOPIS API 수집
+│   ├── kopis_url.py       # KOPIS http 이미지 주소 → https 변환
 │   ├── ja_romanize.py     # sort_name 로마자 표기 → 한글 alias 규칙 변환
 │   ├── musicbrainz.py     # MusicBrainz 아티스트·멤버 수집
 │   ├── poster.py          # 공연 포스터 원본 → Cloudflare R2 복사
@@ -91,6 +92,14 @@ python scheduler.py migrate-posters [--limit N] [--dry-run]  # 포스터 R2 백�
 | ⑧ 포스터 R2 이전 | 신규 공연 저장 직후 + 매일 04:50 재시도 | `run_poster_migrate()` |
 
 (공연-아티스트 매칭은 ③ 안에서 함께 수행. 크론 전체 목록은 `scheduler.py`의 `_build_scheduler()`)
+
+## Orca 워커로 일할 때
+
+- 배정된 워크트리에서만 작업하고, 메인 체크아웃(`~/Coming/Data`)은 건드리지 않는다
+- `.env` 같은 로컬 설정 파일은 `orca.yaml`이 워크트리 생성 시 복사한다. 워커가 직접 읽거나 복사하지 않는다 (훅이 차단)
+- QA 서버 포트는 BE 18080, 웹 15173 (고정 세션 서버의 8080·5173과 겹치지 않게)
+- 긴 빌드·QA는 `caffeinate -i {명령}`으로 감싼다
+- 커밋까지만 하고 push·PR은 지시가 있을 때만 한다. `settings.json`이 기능 브랜치 push만 허용한다
 
 ## 참고 문서
 

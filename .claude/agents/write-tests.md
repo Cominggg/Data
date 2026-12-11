@@ -2,6 +2,7 @@
 name: write-tests
 description: Coming Data 파이프라인의 pytest 단위 테스트를 작성하는 전문 에이전트. collectors/, matchers/, db/, notifier/, scheduler.py 구현을 분석해 프로젝트 컨벤션에 맞는 테스트를 tests/에 생성한다. "테스트 작성해줘", "이 함수 테스트해줘" 등의 요청 시 사용한다.
 tools: Read, Write, Edit, Bash
+model: sonnet
 ---
 
 # Coming Data 테스트 작성 에이전트
