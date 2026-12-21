@@ -445,10 +445,12 @@ class TestNewConcertDuplicateSuspects:
         mock_suspects.assert_not_called()
 
     def test_continues_when_lookup_fails(self):
-        """조회가 실패해도 기본 알림과 이후 단계가 진행되어야 한다."""
+        """조회가 실패하면 의심 0건과 구분되게 알리고 이후 단계가 진행되어야 한다."""
         _, content = self._run(side_effect=SQLAlchemyError("timeout"))
 
-        assert content == "NewJeans 내한공연 - NewJeans"
+        assert content == (
+            "NewJeans 내한공연 - NewJeans\n⚠️ 중복 의심 조회 실패 — 직접 확인 필요"
+        )
 
     def test_continues_when_notification_fails(self):
         """알림 전송이 실패해도 이후 단계가 진행되어야 한다."""

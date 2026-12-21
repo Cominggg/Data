@@ -762,6 +762,23 @@ class TestSaveConcerts:
         assert "kopis_id IS NULL" in str(sql)
         assert set(params.keys()) == {"kopis_id", "kopis_update_date", "id"}
 
+    def test_link_query_matches_title_and_period(self):
+        """공연명·시작일·종료일이 모두 같은 공연만 연결 대상이어야 한다."""
+        mock_session = MagicMock()
+        mock_session.execute.return_value.fetchone.return_value = (5,)
+
+        self._run([dict(self._CONCERT)], mock_session)
+
+        sql, params = mock_session.execute.call_args_list[0].args
+        assert "title = :title" in str(sql)
+        assert "start_date = :start_date" in str(sql)
+        assert "end_date = :end_date" in str(sql)
+        assert params == {
+            "title": self._CONCERT["prfnm"],
+            "start_date": self._CONCERT["prfpdfrom"],
+            "end_date": self._CONCERT["prfpdto"],
+        }
+
     def test_link_queries_exclude_excluded_and_cancelled(self):
         """연결 대상 조회와 UPDATE 모두 제외·취소 공연을 빼야 한다."""
         mock_session = MagicMock()
@@ -848,4 +865,7 @@ class TestGetDuplicateSuspects:
         assert "c.status NOT IN ('EXCLUDED', 'CANCELLED')" in sql
         assert "c.start_date <= n.end_date" in sql
         assert "c.end_date >= n.start_date" in sql
+        assert "FROM concert_artist ca" in sql
+        assert "ca.concert_id = c.id" in sql
+        assert "ca.artist_id = ANY(:artist_ids)" in sql
         assert params == {"concert_id": 42, "artist_ids": [7, 8]}

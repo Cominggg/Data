@@ -1,6 +1,9 @@
 """notifier/discord.py 단위 테스트."""
 
+import logging
 from unittest.mock import patch
+
+import requests
 
 from notifier.discord import notify_new_concert
 
@@ -51,6 +54,37 @@ class TestNotifyNewConcert:
             patch("notifier.discord.requests.post", side_effect=Exception("boom")),
         ):
             notify_new_concert("NewJeans 내한공연", ["NewJeans"])
+
+    def test_logs_status_and_title_when_rejected(self, caplog):
+        """Discord가 거부하면 상태 코드와 공연명을 남기고, 재시도하지 않아야 한다."""
+        url = "https://discord.com/api/webhooks/1/secret-token"
+        response = requests.Response()
+        response.status_code = 429
+        response.url = url
+        with (
+            patch("notifier.discord.DISCORD_WEBHOOK_URL", url),
+            patch("notifier.discord.requests.post", return_value=response) as mock_post,
+            caplog.at_level(logging.WARNING, logger="notifier.discord"),
+        ):
+            notify_new_concert("NewJeans 내한공연", ["NewJeans"])
+
+        mock_post.assert_called_once()
+        assert "429" in caplog.text
+        assert "NewJeans 내한공연" in caplog.text
+        assert "secret-token" not in caplog.text
+
+    def test_exception_log_does_not_leak_webhook_url(self, caplog):
+        url = "https://discord.com/api/webhooks/1/secret-token"
+        error = requests.ConnectionError(f"Max retries exceeded with url: {url}")
+        with (
+            patch("notifier.discord.DISCORD_WEBHOOK_URL", url),
+            patch("notifier.discord.requests.post", side_effect=error),
+            caplog.at_level(logging.WARNING, logger="notifier.discord"),
+        ):
+            notify_new_concert("NewJeans 내한공연", ["NewJeans"])
+
+        assert "ConnectionError" in caplog.text
+        assert "secret-token" not in caplog.text
 
 
 class TestNotifyDuplicateSuspects:

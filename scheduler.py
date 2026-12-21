@@ -450,13 +450,14 @@ def run_new_concert_collect(stdate: Optional[str] = None, use_prfstate: bool = F
                 saved_concert_ids = {c.get("_new_concert_id") for c in new_concerts}
                 for concert_id, artist_ids in matches_by_concert.items():
                     names = [artist_names[aid] for aid in artist_ids if aid in artist_names]
-                    suspects: list[dict] = []
+                    suspects: Optional[list] = []
                     if concert_id in saved_concert_ids:
                         try:
                             suspects = get_duplicate_suspects(concert_id, artist_ids)
                         except Exception as e:
+                            suspects = None
                             logger.warning(
-                                "중복 의심 조회 실패 — 표시 없이 알림: concert_id=%s, %s",
+                                "중복 의심 조회 실패 — 실패 표시해 알림: concert_id=%s, %s",
                                 concert_id,
                                 e,
                             )
