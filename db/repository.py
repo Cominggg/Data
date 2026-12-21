@@ -165,7 +165,8 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
     title·start_date·end_date가 모두 일치하는 공연이 이미 존재하면(예: 어드민이
     kopis_id 없이 수동 등록한 공연과 동일 공연) 신규 저장을 건너뛰고, 기존 행의
     kopis_id·kopis_update_date만 채워 KOPIS 연동 상태로 전환한다(다른 필드는
-    어드민 입력값을 유지하기 위해 건드리지 않음).
+    어드민 입력값을 유지하기 위해 건드리지 않음). EXCLUDED·CANCELLED 공연에는
+    연결하지 않고 새로 저장한다.
 
     use_prfstate=True이면 prfstate → _KOPIS_STATUS_MAP으로 status를 결정한다.
     기본값(False)은 배치 수집용 PENDING을 사용한다.
@@ -186,6 +187,7 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
                         SELECT id FROM concert
                         WHERE title = :title AND start_date = :start_date
                           AND end_date = :end_date AND kopis_id IS NULL
+                          AND status NOT IN ('EXCLUDED', 'CANCELLED')
                     """),
                     {
                         "title": concert["prfnm"],
@@ -193,47 +195,32 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
                         "end_date": concert["prfpdto"],
                     },
                 ).fetchone()
-                artist_match = None
-                if title_match is None and concert.get("_matched_artist_ids"):
-                    artist_match = session.execute(
-                        text("""
-                            SELECT c.id FROM concert c
-                            JOIN concert_artist ca ON ca.concert_id = c.id
-                            WHERE ca.artist_id = ANY(:artist_ids)
-                              AND c.start_date = :start_date AND c.end_date = :end_date
-                              AND c.kopis_id IS NULL
-                            LIMIT 1
-                        """),
-                        {
-                            "artist_ids": concert["_matched_artist_ids"],
-                            "start_date": concert["prfpdfrom"],
-                            "end_date": concert["prfpdto"],
-                        },
-                    ).fetchone()
 
-                if title_match is not None or artist_match is not None:
-                    matched_id = title_match[0] if title_match is not None else artist_match[0]
-                    session.execute(
+                if title_match is not None:
+                    linked = session.execute(
                         text("""
                             UPDATE concert
                             SET kopis_id = :kopis_id, kopis_update_date = :kopis_update_date
                             WHERE id = :id AND kopis_id IS NULL
+                              AND status NOT IN ('EXCLUDED', 'CANCELLED')
                         """),
                         {
                             "kopis_id": concert["kopis_id"],
                             "kopis_update_date": concert["updatedate"],
-                            "id": matched_id,
+                            "id": title_match[0],
                         },
                     )
-                    logger.info(
-                        "동일 공연명·기간 또는 동일 아티스트·기간 이미 존재 — 저장 대신 "
-                        "kopis_id 연동: title=%s, kopis_id=%s, concert_id=%s",
-                        concert["prfnm"],
-                        concert["kopis_id"],
-                        matched_id,
-                    )
-                    duplicate_kopis_ids.add(concert["kopis_id"])
-                    continue
+                    # 조회 직후 제외·취소되거나 다른 kopis_id로 연결됐으면(0건) 새로 저장한다
+                    if linked.rowcount != 0:
+                        logger.info(
+                            "동일 공연명·기간 이미 존재 — 저장 대신 kopis_id 연동: "
+                            "title=%s, kopis_id=%s, concert_id=%s",
+                            concert["prfnm"],
+                            concert["kopis_id"],
+                            title_match[0],
+                        )
+                        duplicate_kopis_ids.add(concert["kopis_id"])
+                        continue
 
                 status = (
                     _KOPIS_STATUS_MAP.get(concert.get("prfstate"), "PENDING")
@@ -304,6 +291,42 @@ def save_concerts(concerts: list[dict], use_prfstate: bool = False) -> set:
         len(duplicate_kopis_ids),
     )
     return duplicate_kopis_ids
+
+
+def get_duplicate_suspects(concert_id: int, artist_ids: list) -> list[dict]:
+    """새로 저장한 공연과 중복이 의심되는 직접 등록 공연을 모두 반환한다.
+
+    kopis_id가 없고 EXCLUDED·CANCELLED가 아닌 공연 중 artist_ids의 아티스트가
+    concert_artist로 연결돼 있고 기간이 하루라도 겹치는 공연이 대상이다.
+    """
+    with get_session() as session:
+        rows = session.execute(
+            text("""
+                SELECT c.id, c.title, c.start_date, c.end_date
+                FROM concert c
+                JOIN concert n ON n.id = :concert_id
+                WHERE c.id <> n.id
+                  AND c.kopis_id IS NULL
+                  AND c.status NOT IN ('EXCLUDED', 'CANCELLED')
+                  AND c.start_date <= n.end_date
+                  AND c.end_date >= n.start_date
+                  AND EXISTS (
+                      SELECT 1 FROM concert_artist ca
+                      WHERE ca.concert_id = c.id AND ca.artist_id = ANY(:artist_ids)
+                  )
+                ORDER BY c.start_date, c.id
+            """),
+            {"concert_id": concert_id, "artist_ids": artist_ids},
+        ).fetchall()
+    return [
+        {
+            "concert_id": row[0],
+            "title": row[1],
+            "start_date": str(row[2]),
+            "end_date": str(row[3]),
+        }
+        for row in rows
+    ]
 
 
 def get_completed_concerts() -> list[dict]:

@@ -27,6 +27,7 @@ from db.repository import (
     get_concert_ids_by_kopis_ids,
     get_concert_with_artist,
     get_concerts_for_poster_migrate,
+    get_duplicate_suspects,
     get_existing_kopis_ids,
     get_existing_release_spotify_ids,
     get_matched_artists_with_spotify,
@@ -46,7 +47,7 @@ from db.repository import (
     update_spotify_album_total,
     upsert_artist_url,
 )
-from matchers.artist_matcher import has_match, match_concert, matched_artist_ids
+from matchers.artist_matcher import has_match, match_concert
 from notifier.discord import notify_new_concert
 
 logging.basicConfig(
@@ -417,8 +418,6 @@ def run_new_concert_collect(stdate: Optional[str] = None, use_prfstate: bool = F
         new_concerts = [
             c for c in concerts if c["kopis_id"] not in existing_ids and has_match(c, aliases)
         ]
-        for c in new_concerts:
-            c["_matched_artist_ids"] = matched_artist_ids(c["prfnm"], aliases)
         if new_concerts:
             logger.info("신규 공연 %d건 저장 시작", len(new_concerts))
             save_concerts(new_concerts, use_prfstate=use_prfstate)
@@ -448,9 +447,20 @@ def run_new_concert_collect(stdate: Optional[str] = None, use_prfstate: bool = F
             if matches_by_concert:
                 all_artist_ids = {aid for ids in matches_by_concert.values() for aid in ids}
                 artist_names = get_artist_names_by_ids(list(all_artist_ids))
+                saved_concert_ids = {c.get("_new_concert_id") for c in new_concerts}
                 for concert_id, artist_ids in matches_by_concert.items():
                     names = [artist_names[aid] for aid in artist_ids if aid in artist_names]
-                    notify_new_concert(title_by_concert_id[concert_id], names)
+                    suspects: list[dict] = []
+                    if concert_id in saved_concert_ids:
+                        try:
+                            suspects = get_duplicate_suspects(concert_id, artist_ids)
+                        except Exception as e:
+                            logger.warning(
+                                "중복 의심 조회 실패 — 표시 없이 알림: concert_id=%s, %s",
+                                concert_id,
+                                e,
+                            )
+                    notify_new_concert(title_by_concert_id[concert_id], names, suspects)
 
         update_artist_is_coming()
         _save_last_collect_date(datetime.now().strftime("%Y%m%d"))

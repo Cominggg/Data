@@ -24,6 +24,8 @@
 - 조건: `visit=Y`, `genrenm=대중음악(GGGA)`
 - 저장 전 `has_match()`로 alias 매칭 공연만 필터링하여 저장 (비매칭 공연은 DB에 저장하지 않음)
 - 저장: `prfnm`, `prfcast`, 날짜, 장소, `updatedate`, `relates`(예매처 링크, 없으면 빈 배열)
+- 기존 공연과의 연결(`save_concerts`): 공연명·시작일·종료일이 모두 같고 `kopis_id`가 없으며 `EXCLUDED`·`CANCELLED`가 아닌 공연이 있으면 새로 저장하지 않고 그 공연의 `kopis_id`·`kopis_update_date`만 채운다. 그 밖에는 새로 저장한다
+- 중복 의심(`get_duplicate_suspects`): 신규 공연 탐지에서 새로 저장한 공연마다, `kopis_id`가 없고 `EXCLUDED`·`CANCELLED`가 아닌 공연 중 같은 아티스트가 `concert_artist`로 연결돼 있고 기간이 하루라도 겹치는 공연을 찾아 신규 공연 Discord 알림에 ID·공연명·기간을 덧붙인다. 조회·알림이 실패해도 수집은 계속한다
 - 상태 갱신(`run_concert_status_update`): KOPIS 호출 없이 `start_date`·`end_date`와 오늘(KST)을 비교해 `UPCOMING`/`ONGOING` 공연을 `UPCOMING`/`ONGOING`/`ENDED`로 갱신한다. 공연 취소(`CANCELLED`)는 어드민이 수동으로 변경한다
 - 신규 공연 탐지(`run_new_concert_collect`)는 마지막 수집일 이후 등록·수정된 공연만 증분 조회하며, 완료 후 ④ 매칭까지 같은 잡 안에서 수행한다
 

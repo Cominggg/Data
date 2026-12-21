@@ -51,3 +51,45 @@ class TestNotifyNewConcert:
             patch("notifier.discord.requests.post", side_effect=Exception("boom")),
         ):
             notify_new_concert("NewJeans 내한공연", ["NewJeans"])
+
+
+class TestNotifyDuplicateSuspects:
+    def _content(self, suspects):
+        with (
+            patch("notifier.discord.DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/x"),
+            patch("notifier.discord.requests.post") as mock_post,
+        ):
+            notify_new_concert("공연", ["A"], suspects)
+        mock_post.assert_called_once()
+        return mock_post.call_args.kwargs["json"]["content"]
+
+    def _suspect(self, concert_id, title="의심 공연"):
+        return {
+            "concert_id": concert_id,
+            "title": title,
+            "start_date": "2027-01-01",
+            "end_date": "2027-01-02",
+        }
+
+    def test_content_unchanged_when_no_suspect(self):
+        assert self._content([]) == "공연 - A"
+
+    def test_appends_single_suspect(self):
+        assert self._content([self._suspect(3)]) == (
+            "공연 - A\n⚠️ 중복 의심 공연 1건\n- ID 3 | 의심 공연 | 2027-01-01 ~ 2027-01-02"
+        )
+
+    def test_appends_all_suspects_in_one_message(self):
+        content = self._content([self._suspect(3), self._suspect(4)])
+
+        assert "중복 의심 공연 2건" in content
+        assert "- ID 3 |" in content
+        assert "- ID 4 |" in content
+
+    def test_stays_within_discord_length_limit(self):
+        """길이 제한을 넘으면 전송이 거부되므로, 못 적은 공연은 건수로 남겨야 한다."""
+        content = self._content([self._suspect(i, "가" * 500) for i in range(10)])
+
+        assert len(content) <= 2000
+        assert "중복 의심 공연 10건" in content
+        assert content.endswith("- 외 7건")
