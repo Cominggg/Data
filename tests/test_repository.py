@@ -9,6 +9,7 @@ from db.repository import (
     get_artist_names_by_ids,
     get_completed_concerts,
     get_concert_ids_by_kopis_ids,
+    get_duplicate_suspects,
     save_artists,
     save_concert_artist_candidates,
     save_concert_artists,
@@ -683,7 +684,7 @@ class TestUpdateConcertStatusByDate:
 
 
 class TestSaveConcerts:
-    _CONCERT_WITH_MATCH = {
+    _CONCERT = {
         "kopis_id": "PF100",
         "prfnm": "New Concert Title",
         "prfcast": "Cast",
@@ -691,7 +692,6 @@ class TestSaveConcerts:
         "prfpdto": "20240102",
         "fcltynm": "Venue",
         "updatedate": "20240101120000",
-        "_matched_artist_ids": [1, 2],
     }
 
     def _run(self, concerts, mock_session):
@@ -722,37 +722,6 @@ class TestSaveConcerts:
         assert "UPDATE concert" in str(sql)
         assert params == {"kopis_id": "PF300", "kopis_update_date": "20240401120000", "id": 5}
 
-    def test_skips_when_artist_and_period_match_found(self):
-        """title 불일치 + artist_match(동일 아티스트·기간) 쿼리 히트 시 저장을 건너뛰어야 한다."""
-        mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, (55,)]
-        concert = dict(self._CONCERT_WITH_MATCH)
-
-        duplicates = self._run([concert], mock_session)
-
-        assert duplicates == {"PF100"}
-        sqls = [str(c.args[0]) for c in mock_session.execute.call_args_list]
-        assert not any("INSERT INTO concert" in s for s in sqls)
-        assert mock_session.execute.call_count == 3
-        sql, params = mock_session.execute.call_args_list[2].args
-        assert "UPDATE concert" in str(sql)
-        assert params["id"] == 55
-        assert params["kopis_id"] == "PF100"
-
-    def test_artist_match_query_uses_matched_artist_ids_and_period(self):
-        """artist_match 쿼리 파라미터에 _matched_artist_ids·기간이 그대로 전달되어야 한다."""
-        mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, None, (1,)]
-        concert = dict(self._CONCERT_WITH_MATCH)
-
-        self._run([concert], mock_session)
-
-        sql, params = mock_session.execute.call_args_list[1].args
-        assert "concert_artist" in str(sql)
-        assert params["artist_ids"] == [1, 2]
-        assert params["start_date"] == "20240101"
-        assert params["end_date"] == "20240102"
-
     def test_title_match_query_excludes_already_linked_rows(self):
         """title_match 쿼리는 kopis_id가 이미 채워진 행을 후보에서 제외해야 한다."""
         mock_session = MagicMock()
@@ -770,21 +739,6 @@ class TestSaveConcerts:
         self._run([concert], mock_session)
 
         sql, _ = mock_session.execute.call_args_list[0].args
-        assert "kopis_id IS NULL" in str(sql)
-
-    def test_artist_match_query_excludes_already_linked_rows(self):
-        """artist_match 쿼리는 kopis_id가 이미 채워진 행을 후보에서 제외해야 한다.
-
-        LIMIT 1로 임의의 행을 뽑는 특성상, 이 조건이 없으면 이미 다른 kopis_id로
-        연동된 행을 잘못 골라 UPDATE가 0건 처리되고 신규 공연이 유실될 수 있다.
-        """
-        mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, (1,)]
-        concert = dict(self._CONCERT_WITH_MATCH)
-
-        self._run([concert], mock_session)
-
-        sql, _ = mock_session.execute.call_args_list[1].args
         assert "kopis_id IS NULL" in str(sql)
 
     def test_update_query_only_touches_kopis_id_and_update_date(self):
@@ -808,51 +762,110 @@ class TestSaveConcerts:
         assert "kopis_id IS NULL" in str(sql)
         assert set(params.keys()) == {"kopis_id", "kopis_update_date", "id"}
 
-    def test_proceeds_to_insert_when_artist_match_misses(self):
-        """artist_match 쿼리가 미스면 정상적으로 INSERT가 진행되어야 한다."""
+    def test_link_query_matches_title_and_period(self):
+        """공연명·시작일·종료일이 모두 같은 공연만 연결 대상이어야 한다."""
         mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, None, (10,)]
-        concert = dict(self._CONCERT_WITH_MATCH)
+        mock_session.execute.return_value.fetchone.return_value = (5,)
+
+        self._run([dict(self._CONCERT)], mock_session)
+
+        sql, params = mock_session.execute.call_args_list[0].args
+        assert "title = :title" in str(sql)
+        assert "start_date = :start_date" in str(sql)
+        assert "end_date = :end_date" in str(sql)
+        assert params == {
+            "title": self._CONCERT["prfnm"],
+            "start_date": self._CONCERT["prfpdfrom"],
+            "end_date": self._CONCERT["prfpdto"],
+        }
+
+    def test_link_queries_exclude_excluded_and_cancelled(self):
+        """연결 대상 조회와 UPDATE 모두 제외·취소 공연을 빼야 한다."""
+        mock_session = MagicMock()
+        mock_session.execute.return_value.fetchone.return_value = (5,)
+
+        self._run([dict(self._CONCERT)], mock_session)
+
+        for call in mock_session.execute.call_args_list:
+            assert "status NOT IN ('EXCLUDED', 'CANCELLED')" in str(call.args[0])
+
+    def test_inserts_without_artist_lookup_when_title_differs(self):
+        """공연명·기간이 같은 공연이 없으면 아티스트 조회 없이 바로 저장해야 한다."""
+        mock_session = MagicMock()
+        mock_session.execute.return_value.fetchone.side_effect = [None, (10,)]
+        concert = dict(self._CONCERT)
 
         duplicates = self._run([concert], mock_session)
 
         assert duplicates == set()
+        assert concert["_new_concert_id"] == 10
         sqls = [str(c.args[0]) for c in mock_session.execute.call_args_list]
-        assert any("INSERT INTO concert" in s for s in sqls)
+        assert len(sqls) == 2
+        assert "concert_artist" not in sqls[0]
+        assert "INSERT INTO concert" in sqls[1]
 
-    def test_skips_artist_match_query_when_matched_artist_ids_missing(self):
-        """_matched_artist_ids가 없으면 artist_match 2차 쿼리가 실행되지 않아야 한다."""
+    def test_inserts_when_link_update_affects_no_row(self):
+        """조회 직후 제외·취소돼 UPDATE가 0건이면 유실하지 않고 새로 저장해야 한다."""
         mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, (20,)]
-        concert = {
-            "kopis_id": "PF200",
-            "prfnm": "No Match Concert",
-            "prfcast": "Cast",
-            "prfpdfrom": "20240201",
-            "prfpdto": "20240202",
-            "fcltynm": "Venue",
-            "updatedate": "20240201120000",
-        }
+        mock_session.execute.return_value.rowcount = 0
+        mock_session.execute.return_value.fetchone.side_effect = [(5,), (10,)]
+        concert = dict(self._CONCERT)
 
-        self._run([concert], mock_session)
+        duplicates = self._run([concert], mock_session)
 
-        assert mock_session.execute.call_count == 2
+        assert duplicates == set()
+        assert concert["_new_concert_id"] == 10
 
-    def test_skips_artist_match_query_when_matched_artist_ids_empty(self):
-        """_matched_artist_ids가 빈 리스트면 artist_match 2차 쿼리가 실행되지 않아야 한다."""
+
+class TestGetDuplicateSuspects:
+    def _run(self, rows):
         mock_session = MagicMock()
-        mock_session.execute.return_value.fetchone.side_effect = [None, (21,)]
-        concert = {
-            "kopis_id": "PF201",
-            "prfnm": "Empty Match Concert",
-            "prfcast": "Cast",
-            "prfpdfrom": "20240301",
-            "prfpdto": "20240302",
-            "fcltynm": "Venue",
-            "updatedate": "20240301120000",
-            "_matched_artist_ids": [],
-        }
+        mock_session.execute.return_value.fetchall.return_value = rows
+        with patch("db.repository.get_session") as mock_get_session:
+            mock_get_session.return_value.__enter__ = MagicMock(return_value=mock_session)
+            mock_get_session.return_value.__exit__ = MagicMock(return_value=False)
+            return get_duplicate_suspects(42, [7, 8]), mock_session
 
-        self._run([concert], mock_session)
+    def test_returns_empty_list_when_no_suspect(self):
+        result, _ = self._run([])
 
-        assert mock_session.execute.call_count == 2
+        assert result == []
+
+    def test_returns_all_suspects(self):
+        result, _ = self._run(
+            [
+                (3, "공연 A", date(2027, 1, 1), date(2027, 1, 2)),
+                (4, "공연 B", date(2027, 1, 2), date(2027, 1, 2)),
+            ]
+        )
+
+        assert result == [
+            {
+                "concert_id": 3,
+                "title": "공연 A",
+                "start_date": "2027-01-01",
+                "end_date": "2027-01-02",
+            },
+            {
+                "concert_id": 4,
+                "title": "공연 B",
+                "start_date": "2027-01-02",
+                "end_date": "2027-01-02",
+            },
+        ]
+
+    def test_query_conditions(self):
+        """자기 자신·KOPIS 연결·제외·취소 공연을 빼고, 경계일을 포함해 겹침을 봐야 한다."""
+        _, mock_session = self._run([])
+
+        sql, params = mock_session.execute.call_args.args
+        sql = str(sql)
+        assert "c.id <> n.id" in sql
+        assert "c.kopis_id IS NULL" in sql
+        assert "c.status NOT IN ('EXCLUDED', 'CANCELLED')" in sql
+        assert "c.start_date <= n.end_date" in sql
+        assert "c.end_date >= n.start_date" in sql
+        assert "FROM concert_artist ca" in sql
+        assert "ca.concert_id = c.id" in sql
+        assert "ca.artist_id = ANY(:artist_ids)" in sql
+        assert params == {"concert_id": 42, "artist_ids": [7, 8]}

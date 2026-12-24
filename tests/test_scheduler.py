@@ -324,7 +324,7 @@ class TestRunNewConcertCollect:
         ):
             run_new_concert_collect()
 
-        mock_notify.assert_called_once_with("NewJeans 내한공연", ["NewJeans"])
+        mock_notify.assert_called_once_with("NewJeans 내한공연", ["NewJeans"], [])
 
     def test_excludes_stale_unmatched_concerts_not_in_new_concerts(self):
         """과거부터 미매칭으로 남아있던 잔여 공연은 알림 대상에서 제외되어야 한다."""
@@ -373,47 +373,88 @@ class TestRunNewConcertCollect:
         mock_save.assert_not_called()
         mock_notify.assert_not_called()
 
-    def test_attaches_matched_artist_ids_to_new_concerts_before_save(self):
-        """save_concerts 호출 시 각 concert에 matched_artist_ids 결과가 채워져 있어야 한다."""
-        new_concert = {"kopis_id": "PF999", "prfnm": "NewJeans 내한공연", "prfstate": "공연예정"}
-        aliases = [{"artist_id": 1, "name": "NewJeans"}]
-        with (
-            patch("scheduler.kopis.collect", return_value=[new_concert]),
-            patch("scheduler.get_existing_kopis_ids", return_value=set()),
-            patch("scheduler.get_all_aliases", return_value=aliases),
-            patch("scheduler.has_match", return_value=True),
-            patch("scheduler.matched_artist_ids", return_value=[1, 2]) as mock_matched,
-            patch("scheduler.save_concerts") as mock_save,
-            patch("scheduler.get_unmatched_concerts", return_value=[]),
-            patch("scheduler.get_concert_ids_by_kopis_ids", return_value={}),
-            patch("scheduler.update_artist_is_coming"),
-        ):
-            run_new_concert_collect()
 
-        mock_matched.assert_called_once_with("NewJeans 내한공연", aliases)
-        saved_concerts = mock_save.call_args.args[0]
-        assert saved_concerts[0]["_matched_artist_ids"] == [1, 2]
+class TestNewConcertDuplicateSuspects:
+    _SUSPECT = {
+        "concert_id": 5,
+        "title": "직접 등록 공연",
+        "start_date": "2027-01-01",
+        "end_date": "2027-01-02",
+    }
 
-    def test_attaches_empty_list_when_matched_artist_ids_finds_nothing(self):
-        """matched_artist_ids가 빈 리스트를 반환해도 _matched_artist_ids 키가 명시적으로 붙어야
-        한다."""
-        new_concert = {"kopis_id": "PF998", "prfnm": "매칭 안되는 공연", "prfstate": "공연예정"}
+    def _run(self, newly_saved=True, **suspect_kwargs):
+        """신규 공연 1건을 수집하고 (조회 mock, 웹훅 post mock)을 반환한다.
+
+        알림은 requests.post만 막아 notifier까지 실제로 거친다.
+        """
+
+        def _save(concerts, **_):
+            if newly_saved:
+                concerts[0]["_new_concert_id"] = 42
+            return set()
+
+        concert = {"kopis_id": "PF999", "prfnm": "NewJeans 내한공연"}
+        post_error = suspect_kwargs.pop("post_error", None)
         with (
-            patch("scheduler.kopis.collect", return_value=[new_concert]),
+            patch("scheduler.kopis.collect", return_value=[concert]),
             patch("scheduler.get_existing_kopis_ids", return_value=set()),
             patch("scheduler.get_all_aliases", return_value=[]),
             patch("scheduler.has_match", return_value=True),
-            patch("scheduler.matched_artist_ids", return_value=[]),
-            patch("scheduler.save_concerts") as mock_save,
-            patch("scheduler.get_unmatched_concerts", return_value=[]),
-            patch("scheduler.get_concert_ids_by_kopis_ids", return_value={}),
-            patch("scheduler.update_artist_is_coming"),
+            patch("scheduler.save_concerts", side_effect=_save),
+            patch("scheduler._copy_new_posters"),
+            patch("scheduler.get_concert_ids_by_kopis_ids", return_value={"PF999": 42}),
+            patch(
+                "scheduler.get_unmatched_concerts",
+                return_value=[{"concert_id": 42, "title": "NewJeans 내한공연", "cast": None}],
+            ),
+            patch(
+                "scheduler.match_concert",
+                return_value=([{"concert_id": 42, "artist_id": 7}], []),
+            ),
+            patch("scheduler.save_concert_artist_candidates"),
+            patch("scheduler.get_artist_names_by_ids", return_value={7: "NewJeans"}),
+            patch("scheduler.get_duplicate_suspects", **suspect_kwargs) as mock_suspects,
+            patch("scheduler.update_artist_is_coming") as mock_is_coming,
+            patch("scheduler._save_last_collect_date") as mock_checkpoint,
+            patch("notifier.discord.DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/x"),
+            patch("notifier.discord.requests.post", side_effect=post_error) as mock_post,
         ):
             run_new_concert_collect()
 
-        saved_concerts = mock_save.call_args.args[0]
-        assert "_matched_artist_ids" in saved_concerts[0]
-        assert saved_concerts[0]["_matched_artist_ids"] == []
+        mock_is_coming.assert_called_once()
+        mock_checkpoint.assert_called_once()
+        mock_post.assert_called_once()
+        return mock_suspects, mock_post.call_args.kwargs["json"]["content"]
+
+    def test_adds_suspects_to_single_notification(self):
+        mock_suspects, content = self._run(return_value=[self._SUSPECT])
+
+        mock_suspects.assert_called_once_with(42, [7])
+        assert content.startswith("NewJeans 내한공연 - NewJeans\n")
+        assert "- ID 5 | 직접 등록 공연 | 2027-01-01 ~ 2027-01-02" in content
+
+    def test_notification_unchanged_when_no_suspect(self):
+        _, content = self._run(return_value=[])
+
+        assert content == "NewJeans 내한공연 - NewJeans"
+
+    def test_skips_lookup_when_not_newly_saved(self):
+        """기존 공연에 연결된 경우 등 새로 저장하지 않은 공연은 조회하지 않아야 한다."""
+        mock_suspects, _ = self._run(newly_saved=False, return_value=[self._SUSPECT])
+
+        mock_suspects.assert_not_called()
+
+    def test_continues_when_lookup_fails(self):
+        """조회가 실패하면 의심 0건과 구분되게 알리고 이후 단계가 진행되어야 한다."""
+        _, content = self._run(side_effect=SQLAlchemyError("timeout"))
+
+        assert content == (
+            "NewJeans 내한공연 - NewJeans\n⚠️ 중복 의심 조회 실패 — 직접 확인 필요"
+        )
+
+    def test_continues_when_notification_fails(self):
+        """알림 전송이 실패해도 이후 단계가 진행되어야 한다."""
+        self._run(return_value=[self._SUSPECT], post_error=ConnectionError("boom"))
 
 
 class TestRunReleaseUpdate:
