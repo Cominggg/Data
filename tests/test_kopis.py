@@ -10,11 +10,13 @@ import requests
 from collectors.kopis import (
     _fetch_and_merge,
     _fetch_detail,
+    _normalize_venue,
     _parse_concert,
     _parse_kopis_date,
     _parse_relates,
     collect,
     collect_by_id,
+    search_concerts,
 )
 from collectors.kopis_url import to_https_url
 from db.repository import save_concerts
@@ -893,3 +895,41 @@ class TestKopisHttpErrors:
         with patch("collectors.kopis.requests.get", return_value=mock_response):
             with pytest.raises(requests.HTTPError):
                 collect()
+
+
+class TestNormalizeVenue:
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("롤링홀 (롤링홀)", "롤링홀"),
+            (
+                "무신사 개러지 (구. 왓챠홀) (무신사 개러지 (구. 왓챠홀) )",
+                "무신사 개러지 (구. 왓챠홀)",
+            ),
+            (
+                "예스24 라이브홀 (구. 악스코리아) (예스24 라이브홀 (구. 악스코리아))",
+                "예스24 라이브홀 (구. 악스코리아)",
+            ),
+            ("올림픽공원 (올림픽홀)", "올림픽공원 (올림픽홀)"),
+            ("스페이스브릭 (SPACE BRICK)", "스페이스브릭 (SPACE BRICK)"),
+            ("", ""),
+            (None, None),
+        ],
+    )
+    def test_normalize(self, raw, expected):
+        assert _normalize_venue(raw) == expected
+
+    def test_parse_concert_applies(self):
+        item = _make_db_elem(mt20id="PF1", fcltynm="롤링홀 (롤링홀)")
+        assert _parse_concert(item)["fcltynm"] == "롤링홀"
+
+    def test_collect_by_id_applies(self):
+        resp = MagicMock()
+        resp.content = _make_detail_content("PF1", fcltynm="롤링홀 (롤링홀)")
+        with patch("collectors.kopis.requests.get", return_value=resp):
+            assert collect_by_id("PF1")["fcltynm"] == "롤링홀"
+
+    def test_search_concerts_applies(self):
+        root = ET.fromstring(_make_list_content({"mt20id": "PF1", "fcltynm": "롤링홀 (롤링홀)"}))
+        with patch("collectors.kopis._get", return_value=root):
+            assert search_concerts("x")[0]["venue"] == "롤링홀"

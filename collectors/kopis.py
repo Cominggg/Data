@@ -54,6 +54,17 @@ def _text(elem: ET.Element, tag: str) -> Optional[str]:
     return child.text if child is not None else None
 
 
+_VENUE_DUP_RE = re.compile(r"^(.+) \(\1 ?\)$")
+
+
+def _normalize_venue(name: Optional[str]) -> Optional[str]:
+    """`X (X)`처럼 같은 공연장명이 반복되면 앞쪽 하나만 남긴다. 값이 없으면 그대로 반환."""
+    if not name:
+        return name
+    m = _VENUE_DUP_RE.match(name)
+    return m.group(1) if m else name
+
+
 def _get(params: dict) -> ET.Element:
     response = requests.get(_BASE_URL, params=params, timeout=30)
     response.raise_for_status()
@@ -116,7 +127,7 @@ def _parse_concert(item: ET.Element) -> dict:
         "prfcast": _text(item, "prfcast"),
         "prfpdfrom": _parse_kopis_date(_text(item, "prfpdfrom")),
         "prfpdto": _parse_kopis_date(_text(item, "prfpdto")),
-        "fcltynm": _text(item, "fcltynm"),
+        "fcltynm": _normalize_venue(_text(item, "fcltynm")),
         "prfstate": _text(item, "prfstate"),
         "updatedate": _parse_kopis_date(_text(item, "updatedate")),
         "relates": _parse_relates(item.find("relates")),
@@ -151,7 +162,7 @@ def search_concerts(title: str) -> list[dict]:
             "title": _text(item, "prfnm"),
             "start_date": _parse_kopis_date(_text(item, "prfpdfrom")),
             "end_date": _parse_kopis_date(_text(item, "prfpdto")),
-            "venue": _text(item, "fcltynm"),
+            "venue": _normalize_venue(_text(item, "fcltynm")),
             "url": (
                 f"https://kopis.or.kr/por/db/pblprfr/pblprfrView.do?mt20Id={_text(item, 'mt20id')}"
             ),
@@ -179,7 +190,7 @@ def collect_by_id(kopis_id: str) -> Optional[dict]:
         "prfcast": _text(db, "prfcast"),
         "prfpdfrom": _parse_kopis_date(_text(db, "prfpdfrom")),
         "prfpdto": _parse_kopis_date(_text(db, "prfpdto")),
-        "fcltynm": _text(db, "fcltynm"),
+        "fcltynm": _normalize_venue(_text(db, "fcltynm")),
         "prfstate": _text(db, "prfstate"),
         "poster_url": to_https_url(_text(db, "poster")),
         "price": _text(db, "pcseguidance"),
